@@ -7,7 +7,7 @@
   "workers_dev": true,
   "preview_urls": false,
   "kv_namespaces": [
-    { "binding": "DATA", "id": "PASTE_KV_NAMESPACE_ID" }     // EDIT: the ID of your "strainz-data" KV namespace
+    { "binding": "DATA", "id": "ec5ba762933244f5bf6ae85ed821fab0" }     // EDIT: the ID of your "strainz-data" KV namespace
   ],
   "vars": {
     "MODE": "public",
@@ -20,7 +20,7 @@
       "workers_dev": true,
       "preview_urls": false,
       "kv_namespaces": [
-        { "binding": "DATA", "id": "PASTE_KV_NAMESPACE_ID" }   // EDIT: the same ID as above
+        { "binding": "DATA", "id": "ec5ba762933244f5bf6ae85ed821fab0" }   // EDIT: the same ID as above
       ],
       "vars": {
         "MODE": "store",
@@ -29,7 +29,7 @@
         "ACCESS_AUD": "",             // EDIT: the Application Audience (AUD) tag from Access
         // Who can use the store tools. Each store email gets one or more store ids (see README).
         "STORE_USERS": {
-          "admins": ["you@example.com"],                        // EDIT: your email
+          "admins": ["alx.logan@protonmail.com"],                        // EDIT: your email
           "stores": {
             "manager@example-store.com": ["house-of-dank-new-buffalo"]
           }

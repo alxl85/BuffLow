@@ -1,0 +1,1968 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script>
+/* BuffLow website shim: the page was built for Claude; this gives it the same read-only data calls, backed by /api/data. */
+(function(){
+  window.STRAINZ_MODE = "public";
+  window.STRAINZ_STORE_URL = "__STORE_URL__";
+  var dataP = null;
+  function load(){
+    if(!dataP) dataP = fetch("/api/data", { credentials: "same-origin" }).then(function(r){ if(!r.ok) throw new Error("data " + r.status); return r.json(); });
+    return dataP;
+  }
+  function snap(list){ return { docs: list.map(function(d){ return { id: d.id, exists: true, data: function(){ return d.data; } }; }), metadata: { fromCache: false } }; }
+  function rowsFor(path, D){
+    if(path === "strains") return (D.strains || []).map(function(s){ return { id: s.slug, data: s }; });
+    if(path === "stores") return (D.stores || []).map(function(s){ return { id: s.id, data: s }; });
+    if(path === "products") return (D.products || []).map(function(p){ return { id: p.id, data: p }; });
+    return [];
+  }
+  function collection(path){
+    var conds = [], lim = 1e9, q = {
+      where: function(f, op, v){ conds.push([f, op, v]); return q; },
+      orderBy: function(){ return q; },
+      limit: function(n){ lim = n; return q; },
+      onSnapshot: function(cb, err){
+        load().then(function(D){
+          var list = rowsFor(path, D).filter(function(d){
+            return conds.every(function(c){ var x = d.data[c[0]];
+              if(c[1] === ">=") return x >= c[2]; if(c[1] === "<") return x < c[2]; if(c[1] === "==") return x === c[2]; return true; });
+          }).slice(0, lim);
+          cb(snap(list));
+        }).catch(function(e){ if(err) err(e); });
+        return function(){};
+      },
+      get: function(){ return new Promise(function(res, rej){ q.onSnapshot(res, rej); }); }
+    };
+    return q;
+  }
+  function doc(path){
+    var none = { exists: false, data: function(){ return null; } };
+    function one(D){ return path === "settings/brand" && D && D.brand ? { exists: true, data: function(){ return D.brand; } } : none; }
+    return { onSnapshot: function(cb){ if(path === "settings/brand") load().then(function(D){ cb(one(D)); }, function(){ cb(none); }); else cb(none); return function(){}; },
+      get: function(){ return path === "settings/brand" ? load().then(one, function(){ return none; }) : Promise.resolve(none); },
+      set: function(){ return Promise.reject(new Error("read-only")); }, update: function(){ return Promise.reject(new Error("read-only")); }, delete: function(){ return Promise.reject(new Error("read-only")); } };
+  }
+  var db = { collection: collection, doc: doc };
+  window.claude = { use: function(name){ return Promise.resolve(name === "db" ? db : null); } };
+})();
+
+</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BuffLow</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --paper:#F5EFDC; --paper-2:#EBE1C2; --paper-3:#E2D6AF; --ink:#211F16; --ink-soft:#5B5945; --line:#C9BC93;
+    --brand:#A8442A; --brand-ink:#FBEFE9; --indica:#3C6E48; --sativa:#A9711A; --hybrid:#7A5A87; --best:#B9860F; --best-bg:#FBF1D6;
+    --shadow:0 1px 0 rgba(33,31,22,.06), 0 6px 16px -8px rgba(33,31,22,.25);
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --paper:#171911; --paper-2:#1F2216; --paper-3:#2A2E1C; --ink:#EDE7D2; --ink-soft:#B3AC90; --line:#3B3D28;
+      --brand:#E2825C; --brand-ink:#241209; --indica:#7BBB87; --sativa:#E0A94C; --hybrid:#C29ECE; --best:#E7C363; --best-bg:#332908;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"]{
+    --paper:#171911; --paper-2:#1F2216; --paper-3:#2A2E1C; --ink:#EDE7D2; --ink-soft:#B3AC90; --line:#3B3D28;
+    --brand:#E2825C; --brand-ink:#241209; --indica:#7BBB87; --sativa:#E0A94C; --hybrid:#C29ECE; --best:#E7C363; --best-bg:#332908;
+    color-scheme: dark;
+  }
+  *{box-sizing:border-box;}
+  [hidden]{display:none !important;}
+  html,body{margin:0;}
+  body{background:var(--paper); color:var(--ink); font:15px/1.45 "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+    padding:max(12px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom));}
+  .wrap{max-width:860px; margin:0 auto;}
+  h1,h2,h3{font-family:"Big Shoulders Display", ui-sans-serif, system-ui, sans-serif; font-weight:800; letter-spacing:.01em; margin:0;}
+  button{font:inherit; color:inherit; cursor:pointer;}
+  input,select{font:inherit; color:inherit;}
+  .mono{font-family:"IBM Plex Mono", ui-monospace, monospace;}
+  @media (max-width:520px){ .lbl{display:none;} .iconbtn{padding:0 8px; min-width:38px; height:38px;} header .row{gap:4px;} }
+  header > div:first-child{flex:1; min-width:0;}
+  header{display:flex; align-items:center; gap:12px; justify-content:space-between; margin-bottom:12px;}
+  .logo{height:56px; width:auto; max-width:100%; display:block;}
+  .tag{font-size:12.5px; color:var(--ink-soft); margin-top:2px;}
+  .iconbtn{border:1.5px solid var(--line); background:transparent; border-radius:12px; height:42px; min-width:42px; padding:0 12px; display:inline-flex; align-items:center; justify-content:center; gap:6px;}
+  .iconbtn:hover{background:var(--paper-2);}
+  .search{display:flex; gap:8px; margin:6px 0 10px;}
+  .search input{flex:1; min-width:0; height:46px; border:1.5px solid var(--line); background:var(--paper-2); border-radius:14px; padding:0 14px;}
+  .search input:focus, select:focus, .field input:focus{outline:2px solid var(--brand); outline-offset:1px;}
+  .filters{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;}
+  .filters select{height:38px; border:1.5px solid var(--line); background:var(--paper); border-radius:10px; padding:0 8px; max-width:100%;}
+  .countline{display:flex; justify-content:space-between; gap:8px; font-size:13px; color:var(--ink-soft); padding:6px 0 10px; border-bottom:2px dashed var(--line); margin-bottom:12px;}
+  .linkbtn{background:none; border:0; padding:0; text-decoration:underline; color:var(--brand); font-weight:600;}
+  .list{display:grid; gap:10px;}
+  @media (min-width:700px){ .list{grid-template-columns:1fr 1fr;} }
+  .card{background:var(--paper-2); border:1.5px solid var(--line); border-radius:16px; padding:14px; text-align:left; width:100%; box-shadow:var(--shadow); display:flex; flex-direction:column; gap:8px;}
+  .card:hover{border-color:var(--ink-soft);}
+  .card h3{font-size:24px; line-height:1.05;}
+  .row{display:flex; flex-wrap:wrap; gap:6px; align-items:center;}
+  .chip{display:inline-flex; align-items:center; gap:4px; border:1.5px solid var(--line); border-radius:999px; padding:2px 10px; font-size:13px; background:var(--paper); white-space:nowrap;}
+  .chip.lean{color:#fff; border-color:transparent; font-weight:600;}
+  .lean-Indica, .lean-Indica-dominant-Hybrid{background:var(--indica);}
+  .lean-Sativa, .lean-Sativa-dominant-Hybrid{background:var(--sativa);}
+  .lean-Hybrid{background:var(--hybrid);}
+  :root[data-theme="dark"] .chip.lean{color:#151510;}
+  @media (prefers-color-scheme: dark){ :root:not([data-theme="light"]) .chip.lean{color:#151510;} }
+  .chip.guess{white-space:normal; background:var(--best-bg); border-color:var(--best); color:var(--ink);}
+  .chip.store{font-weight:600;}
+  .muted{color:var(--ink-soft); font-size:13px;}
+  .more{display:block; margin:14px auto 0; }
+  .empty{text-align:center; color:var(--ink-soft); padding:40px 10px;}
+  /* sheet */
+  .overlay{position:fixed; inset:0; background:rgba(20,18,10,.45); display:flex; align-items:flex-end; justify-content:center; z-index:50;}
+  .overlay[hidden]{display:none;}
+  @media (min-width:700px){ .overlay{align-items:center;} }
+  .sheet{background:var(--paper); width:100%; max-width:600px; max-height:92vh; overflow:auto; border-radius:20px 20px 0 0; padding:18px 16px 24px; box-shadow:0 -8px 30px rgba(0,0,0,.25);}
+  @media (min-width:700px){ .sheet{border-radius:20px;} }
+  .sheet-head{display:flex; justify-content:space-between; gap:10px; align-items:flex-start; margin-bottom:10px;}
+  .sheet h2{font-size:32px; line-height:1;}
+  .sec{border-top:1.5px dashed var(--line); padding-top:12px; margin-top:12px;}
+  .sec h4{margin:0 0 6px; font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-soft);}
+  .bar{height:12px; border-radius:999px; overflow:hidden; display:flex; border:1.5px solid var(--line);}
+  .bar .i{background:var(--indica);} .bar .s{background:var(--sativa);}
+  .barlbl{display:flex; justify-content:space-between; font-size:12.5px; color:var(--ink-soft); margin-top:4px;}
+  .kv{display:grid; grid-template-columns:auto 1fr; gap:4px 12px; font-size:14px;}
+  .kv dt{color:var(--ink-soft);} .kv dd{margin:0;}
+  .btn{border:1.5px solid var(--line); background:var(--paper-2); border-radius:12px; padding:8px 14px; font-weight:600;}
+  .btn.primary{background:var(--brand); color:var(--brand-ink); border-color:var(--brand);}
+  .btn:disabled{opacity:.5; cursor:default;}
+  .field{display:flex; flex-direction:column; gap:4px; margin-bottom:10px;}
+  .field label{font-size:13px; font-weight:600;}
+  .field input, .field select{height:42px; border:1.5px solid var(--line); background:var(--paper-2); border-radius:10px; padding:0 10px;}
+  .check{display:flex; align-items:center; gap:8px; padding:6px 0;}
+  .check input{width:20px; height:20px; accent-color:var(--brand);}
+  .storerow{display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:8px 0; border-bottom:1px solid var(--line);}
+  .storerow .nm{flex:1; min-width:0;}
+  .toast{position:fixed; left:50%; bottom:64px; transform:translateX(-50%); background:var(--ink); color:var(--paper); padding:10px 16px; border-radius:12px; font-size:14px; z-index:80; max-width:calc(100% - 32px);}
+  .toast[hidden]{display:none;}
+  .loading{text-align:center; padding:60px 0; color:var(--ink-soft);}
+  @media (max-width:400px){ .tabs button{padding:0 7px; font-size:13.5px;} .tabs{gap:4px !important;} }
+  .tabs{display:flex; gap:6px; margin:0 0 10px; overflow-x:auto; scrollbar-width:none;}
+  .tabs button{flex:1 0 auto; border:1.5px solid var(--line); background:transparent; border-radius:999px; height:36px; padding:0 10px; font-size:14px; justify-content:center; font-weight:600; display:inline-flex; align-items:center; gap:6px;}
+  .tabs button.on{background:var(--ink); color:var(--paper); border-color:var(--ink);}
+  .badge{background:var(--brand); color:var(--brand-ink); border-radius:999px; font-size:11.5px; min-width:18px; height:18px; padding:0 5px; display:inline-flex; align-items:center; justify-content:center; font-weight:700;}
+  .price{font-family:"IBM Plex Mono", ui-monospace, monospace; font-size:13px; font-weight:600;}
+  .chip.evt{background:var(--best-bg); border-color:var(--best); font-weight:600;}
+  .chip.gone{opacity:.7; text-decoration:line-through;}
+  .chip.link, button.chip{cursor:pointer; font:inherit; font-size:13px; color:inherit;}
+  a.chip{color:inherit; text-decoration:none;}
+  .cardtop{display:flex; justify-content:space-between; gap:8px; align-items:flex-start;}
+  .star{border:1.5px solid var(--line); background:transparent; border-radius:12px; height:42px; padding:0 12px; font-weight:600; white-space:nowrap;}
+  .star.on{background:var(--best-bg); border-color:var(--best);}
+  .stat{display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:8px; margin-bottom:10px;}
+  .stat div{background:var(--paper-2); border:1.5px solid var(--line); border-radius:12px; padding:8px 10px;}
+  .stat b{display:block; font-family:"Big Shoulders Display", ui-sans-serif, sans-serif; font-size:26px; line-height:1;}
+  .stat span{font-size:12px; color:var(--ink-soft);}
+  .storecard h3{font-size:22px;}
+  .storelist{display:grid; gap:6px;}
+  .srow{display:flex; align-items:stretch; gap:6px; border:1.5px solid var(--line); background:var(--paper-2); border-radius:12px; padding:4px;}
+  .srow.past{background:transparent; opacity:.8;}
+  .sname{flex:1; min-width:0; text-align:left; background:none; border:0; padding:6px 8px; display:flex; flex-direction:column; gap:1px;}
+  .sname b{font-size:15px;}
+  .golink{display:inline-flex; align-items:center; white-space:nowrap; text-decoration:none; color:inherit; font-size:13px; padding:6px 10px;}
+  .adminbox{background:var(--paper-2); border:1.5px dashed var(--line); border-radius:12px; padding:10px 12px; margin-top:14px;}
+  .admmenu{display:grid; gap:8px;}
+  .admitem{display:flex; align-items:center; gap:12px; text-align:left; border:1.5px solid var(--line); background:var(--paper-2); border-radius:14px; padding:12px 14px; cursor:pointer;}
+  .admitem > span{font-size:22px; width:28px; text-align:center;}
+  .admitem > div{flex:1;}
+  .admitem.switch input{appearance:none; -webkit-appearance:none; width:46px; height:28px; border-radius:999px; background:var(--line); position:relative; cursor:pointer; flex:0 0 auto; margin:0;}
+  .admitem.switch input::after{content:""; position:absolute; top:3px; left:3px; width:22px; height:22px; border-radius:50%; background:var(--paper); transition:left .15s;}
+  .admitem.switch input:checked{background:var(--brand);}
+  .admitem.switch input:checked::after{left:21px;}
+  .viewbar{position:fixed; left:50%; bottom:max(12px, env(safe-area-inset-bottom)); transform:translateX(-50%); background:var(--ink); color:var(--paper); border-radius:999px; padding:8px 16px; font-size:13.5px; z-index:60; display:flex; gap:10px; align-items:center; white-space:nowrap; box-shadow:var(--shadow);}
+  .viewbar .linkbtn{color:var(--best);}
+  .picklist{display:grid; gap:6px; margin-top:6px;}
+  .pickrow{display:flex; flex-direction:column; align-items:flex-start; gap:1px; text-align:left; border:1.5px solid var(--line); background:var(--paper-2); border-radius:12px; padding:8px 12px;}
+  .cmp{display:grid; grid-template-columns:1fr 1fr; gap:0 12px; margin-top:6px;}
+  .cmphead{display:flex; flex-direction:column; align-items:flex-start; gap:2px; padding-bottom:8px; border-bottom:2px solid var(--ink);}
+  .cmphead .linkbtn:first-child{font-family:"Big Shoulders Display", ui-sans-serif, sans-serif; font-size:24px; line-height:1.05; text-decoration:none; color:var(--ink); text-align:left;}
+  .cmphead .muted.linkbtn{font-size:12.5px; color:var(--ink-soft);}
+  .cmplbl{grid-column:1 / -1; font-size:11.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-soft); padding-top:10px; margin-top:8px; border-top:1.5px dashed var(--line);}
+  .cmpcell{padding-top:4px; min-width:0; font-size:14px;}
+  .cmpcell .chip{white-space:normal;}
+  .chip.shared{border-color:var(--brand); background:var(--best-bg); font-weight:700;}
+  .mgroup{border:1.5px solid var(--line); border-radius:14px; padding:8px; margin-bottom:10px; background:var(--paper);}
+  .mrow{display:flex; align-items:center; gap:6px; border-radius:10px; padding:2px;}
+  .mrow.keep{background:var(--paper-2);}
+  .mrow .sname span{word-break:break-word;}
+  .dstore{border:1.5px solid var(--line); border-radius:16px; padding:10px; margin-bottom:12px; display:grid; gap:8px; background:var(--paper);}
+  .dhead{display:flex; justify-content:space-between; align-items:flex-start; gap:8px;}
+  .dhead h3{font-family:"Big Shoulders Display", ui-sans-serif, sans-serif; font-size:24px; margin:0; line-height:1.05;}
+  .dealrow h3{font-size:19px;}
+  .dealrow .cardtop .price{white-space:nowrap;}
+  .chip.deal{font-weight:700; border-color:var(--brand);}
+  .chip.deal.sale, .chip.deal.drop{background:var(--brand); color:var(--brand-ink);}
+  .chip.deal.best{background:var(--best-bg); border-color:var(--best);}
+  @media (max-width:420px){ .tabs .tico{display:none;} }
+  .verdict{margin-top:10px; border-radius:12px; padding:10px 12px; border:1.5px solid var(--line); background:var(--paper-2);}
+  .verdict.over{border-color:var(--brand); background:var(--best-bg);}
+  .verdict.ok{border-color:var(--best);}
+  .ladder{display:grid; gap:6px; margin-top:10px;}
+  .seg{display:inline-flex; border:1.5px solid var(--line); border-radius:999px; overflow:hidden; margin:4px 0 8px;}
+  .seg button{border:0; background:transparent; padding:6px 14px; font-weight:600;}
+  .seg button.on{background:var(--ink); color:var(--paper);}
+  .catchips{display:flex; gap:6px; flex-wrap:wrap; margin:0 0 8px;}
+  .catchips button{border:1.5px solid var(--line); background:var(--paper); border-radius:999px; padding:3px 10px; font-size:13px;}
+  .catchips button.on{background:var(--brand); color:var(--brand-ink); border-color:var(--brand);}
+  .raw{font-size:12px; color:var(--ink-soft);}
+  .lrow{display:flex; justify-content:space-between; gap:10px; border:1.5px solid var(--line); border-radius:12px; padding:8px 10px; background:var(--paper-2);}
+  .lrow.mine{border-color:var(--ink); border-width:2px;}
+  .lmain{min-width:0;}
+  .lprice{display:flex; flex-direction:column; align-items:flex-end; gap:3px; white-space:nowrap;}
+  .storebar{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; border:2px solid var(--ink); border-radius:14px; padding:8px 12px; margin:0 0 12px; background:var(--best-bg);}
+  .footlinks{margin-bottom:8px; font-size:13.5px;}
+  .pbadge{display:inline-flex; align-items:center; gap:3px; background:var(--best); color:#1c1405; border-radius:999px; padding:1px 8px; font-size:11.5px; font-weight:700; white-space:nowrap; vertical-align:middle;}
+  .offer{border:2px solid var(--best); background:var(--best-bg); border-radius:12px; padding:8px 12px; font-weight:600;}
+  .offer small{display:block; font-weight:500; color:var(--ink-soft); font-size:12px;}
+  .dstore.partner{border:2px solid var(--best);}
+  .storecard.partner{border-color:var(--best);}
+  .plans{display:grid; gap:10px;}
+  @media (min-width:700px){ .plans{grid-template-columns:1fr 1fr 1fr;} }
+  .plan{border:1.5px solid var(--line); border-radius:16px; padding:14px; background:var(--paper-2); display:flex; flex-direction:column; gap:8px;}
+  .plan.hl{border:2px solid var(--brand);}
+  .plan h3{font-size:26px;}
+  .plan .amt{font-family:"Big Shoulders Display", ui-sans-serif, sans-serif; font-size:32px; font-weight:800; line-height:1;}
+  .plan .amt small{font-family:"IBM Plex Sans", ui-sans-serif, sans-serif; font-size:13px; font-weight:500; color:var(--ink-soft);}
+  .plan ul{margin:0; padding-left:18px;}
+  .plan li{margin:3px 0;}
+  .plan .btn{margin-top:auto; text-decoration:none; text-align:center; display:flex; align-items:center; justify-content:center;}
+  .pedit{display:grid; gap:6px; margin-top:6px; padding:8px; border:1.5px dashed var(--line); border-radius:10px;}
+  footer a{color:inherit; font-weight:700;}
+  footer{margin-top:24px; text-align:center; font-size:12px; color:var(--ink-soft);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <svg class="logo" viewBox="0 0 320 72" role="img" aria-label="BuffLow"><g transform="translate(4,8)"><path d="M6 0h30l20 28-20 28H6a6 6 0 0 1-6-6V6a6 6 0 0 1 6-6z" fill="var(--brand)"/><circle cx="38" cy="28" r="4.5" fill="var(--paper)"/><path d="M22 12v24m-8-8 8 9 8-9" fill="none" stroke="var(--brand-ink)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></g><text x="70" y="56" font-family="Big Shoulders Display, sans-serif" font-weight="800" font-size="60" textLength="240" lengthAdjust="spacingAndGlyphs" fill="var(--ink)">BUFF<tspan fill="var(--brand)">LOW</tspan></text></svg>
+      <div class="tag">Every New Buffalo dispensary's prices and deals, in one place</div>
+    </div>
+    <div class="row" style="flex-wrap:nowrap">
+      <button class="iconbtn" id="btnMatch" title="Price match">🏷️<span class="lbl"> Price match</span></button>
+      <button class="iconbtn" id="btnAdmin" hidden title="Admin menu">⚙️<span class="lbl"> Admin</span></button>
+      <button class="iconbtn" id="btnTheme" title="Light or dark" aria-label="Light or dark"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/></svg></button>
+    </div>
+  </header>
+  <div class="storebar" id="storeBar" hidden></div>
+
+  <div class="search"><input id="q" type="search" placeholder="Strain, grower, flavor or parent…" autocomplete="off" aria-label="Search strains"></div>
+  <div class="tabs" role="tablist" id="tabs">
+    <button data-view="all" class="on" role="tab">Strains</button>
+    <button data-view="new" role="tab"><span class="tico">🆕 </span>New</button>
+    <button data-view="deals" role="tab"><span class="tico">💸 </span>Deals</button>
+    <button data-view="stores" role="tab"><span class="tico">🏪 </span>Stores</button>
+    <button data-view="saved" role="tab"><span class="tico">⭐ </span>Saved <span class="badge" id="savedBadge" hidden></span></button>
+  </div>
+  <div class="filters" id="filters">
+    <select id="fStore" aria-label="Store"><option value="">All stores</option></select>
+    <select id="fLean" aria-label="Lean">
+      <option value="">Any lean</option><option value="indica">Indica-leaning</option><option value="Hybrid">Hybrid</option><option value="sativa">Sativa-leaning</option>
+    </select>
+    <select id="fFlavor" aria-label="Flavor"><option value="">Any flavor</option></select>
+    <select id="fType" aria-label="Type"><option value="">Any type</option><option value="flower">Flower</option><option value="moonrock">Moon rocks</option><option value="snowcap">Snowcaps</option></select>
+    <select id="fThc" aria-label="THC"><option value="">Any THC</option><option value="20">20%+ THC</option><option value="25">25%+ THC</option><option value="30">30%+ THC</option></select>
+    <select id="fSort" aria-label="Sort"><option value="name">A–Z</option><option value="price">Cheapest</option><option value="thc">Highest THC</option><option value="new">Newest</option><option value="research">Most researched</option></select>
+  </div>
+  <div class="countline"><span id="count">Loading…</span><button class="linkbtn" id="btnClear" hidden>Clear filters</button></div>
+  <div id="list" class="list"><div class="loading">Loading strains…</div></div>
+  <button class="btn more" id="btnMore" hidden>Show more</button>
+  <footer><div class="footlinks"><button class="linkbtn" data-plans="shop">BuffLow Plus</button> · <button class="linkbtn" data-plans="store">For dispensaries</button></div>BuffLow · Prices, THC and "menu" dates come from each store's online menu when it was last read. Call or check the store before you go. Research is gathered from growers, strain sites and dispensary menus. Batches vary: the label and the jar are final.<span id="storeLink"></span></footer>
+</div>
+
+<div class="overlay" id="ovList" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="lTitle" id="listSheet"></div></div>
+<div class="overlay" id="ovCompare" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="cmpTitle" id="cmpSheet"></div></div>
+<div class="overlay" id="ovMerge" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="mergeTitle" id="mergeSheet"></div></div>
+<div class="overlay" id="ovMatch" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="matchTitle" id="matchSheet"></div></div>
+<div class="overlay" id="ovSync" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="syncTitle">
+  <div class="sheet-head"><div><h2 id="syncTitle">🔗 Website sync</h2><div class="muted">Every hour a bot sends the board to your website, so shoppers and stores see the latest strains, prices and research.</div></div><button class="iconbtn" data-close aria-label="Close">✕</button></div>
+  <div id="syncStatus" class="sec"></div>
+  <div class="sec"><h4>Your website</h4>
+    <div class="field"><label for="syncUrl">Public site address</label><input id="syncUrl" type="url" placeholder="https://strainz.dacut.workers.dev" autocomplete="off" spellcheck="false"></div>
+    <div class="muted" id="syncSaved" style="margin-bottom:8px"></div>
+    <div id="syncNewKey" hidden class="verdict over" style="margin-bottom:10px"></div>
+    <div class="row"><button class="btn primary" id="btnSyncSave">Save address</button><button class="btn" id="btnSyncKey">Make a new sync key</button></div>
+    <div class="muted" style="margin-top:10px">The sync key is a password shared by this app and your website. After you make one, copy it into Cloudflare as the <b>INGEST_KEY</b> secret on the <b>strainz</b> Worker. It's stored where only you and your bots can read it.</div>
+  </div>
+</div></div>
+<div class="overlay" id="ovDetail" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dName" id="detail"></div></div>
+<div class="overlay" id="ovStores" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="storesTitle">
+  <div class="sheet-head"><h2 id="storesTitle">Stores</h2><button class="iconbtn" data-close>✕</button></div>
+  <p class="muted">New Buffalo dispensaries. Tap <b>Partner</b> to mark a paying store and set the offer shoppers see.</p>
+  <div id="botStatus"></div>
+  <div id="storeList"></div>
+  <div class="sec">
+    <div class="field"><label for="newStoreName">Add a store</label><input id="newStoreName" maxlength="60" placeholder="Store name"></div>
+    <div class="field"><label for="newStoreWeb">Website (optional)</label><input id="newStoreWeb" maxlength="200" placeholder="https://…"></div>
+    <div class="field"><label for="newStoreUrl">Menu link (optional)</label><input id="newStoreUrl" maxlength="200" placeholder="https://…"></div>
+    <button class="btn primary" id="btnAddStore">Add store</button>
+  </div>
+</div></div>
+<div class="overlay" id="ovAdd" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="addTitle">
+  <div class="sheet-head"><h2 id="addTitle">Add a strain</h2><button class="iconbtn" data-close>✕</button></div>
+  <div class="field"><label for="aName">Name</label><input id="aName" maxlength="80"></div>
+  <div class="field"><label for="aGrower">Grower or brand</label><input id="aGrower" maxlength="60"></div>
+  <div class="field"><label for="aType">Type</label><select id="aType"><option value="flower">Flower</option><option value="moonrock">Moon rocks</option><option value="snowcap">Snowcaps</option></select></div>
+  <div class="muted" style="margin-bottom:10px">The Menu Sweep links it to stores when it shows up on a menu.</div><div id="aStores" hidden></div>
+  <button class="btn primary" id="btnAddSave">Add strain</button>
+</div></div>
+<div class="overlay" id="ovImport" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="impTitle">
+  <div class="sheet-head"><h2 id="impTitle">Import a menu</h2><button class="iconbtn" data-close>✕</button></div>
+  <p class="muted">On a phone: open the store's flower menu, take screenshots as you scroll, and add them below. You can also add pages saved as .mht/.mhtml, or select the whole page on a computer (Ctrl+A or ⌘A), copy it and paste it.</p>
+  <div class="field"><label for="impStore">Store</label><select id="impStore"></select></div>
+  <div class="field" id="impShotsWrap"><label for="impShots">Menu screenshots</label><input type="file" id="impShots" accept="image/*" multiple style="height:auto;padding:8px"><span class="muted" id="impShotsCap"></span></div>
+  <div class="field"><label for="impMht">Saved menu pages (.mht / .mhtml)</label><input type="file" id="impMht" accept=".mht,.mhtml,multipart/related,message/rfc822" multiple style="height:auto;padding:8px"><span class="muted" id="impMhtCap"></span></div>
+  <div class="field"><label for="impText">Or paste menu text</label><textarea id="impText" rows="7" style="border:1.5px solid var(--line);background:var(--paper-2);border-radius:10px;padding:10px;font:inherit;resize:vertical" placeholder="Paste the copied menu page here"></textarea></div>
+  <button class="btn primary" id="btnImpRead">Find strains</button> <span class="muted" id="impStatus"></span>
+  <div id="impResults"></div>
+</div></div>
+<div class="overlay" id="ovAdmin" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="admTitle">
+  <div class="sheet-head"><div><h2 id="admTitle">Admin</h2><div class="muted">Only you see this menu.</div></div><button class="iconbtn" data-close aria-label="Close">✕</button></div>
+  <div class="admmenu">
+    <button class="admitem" id="btnStores"><span>🏪</span><div><b>Stores &amp; bot status</b><div class="muted">Store list, menu reads, research backlog</div></div></button>
+    <button class="admitem" id="btnImport" hidden><span>📥</span><div><b>Import a menu</b><div class="muted">Screenshots, saved pages or pasted text</div></div></button>
+    <button class="admitem" id="btnSync"><span>🔗</span><div><b>Website sync</b><div class="muted">Send the board to your public website</div></div></button>
+    <button class="admitem" id="btnBrand"><span>💲</span><div><b>Plans &amp; contact</b><div class="muted">Prices and sign-up email on the plans page</div></div></button>
+    <button class="admitem" id="btnMerge"><span>🔀</span><div><b>Merge duplicates</b><div class="muted">Fold duplicate strains into one</div></div></button>
+    <button class="admitem" id="btnAdd"><span>＋</span><div><b>Add a strain</b><div class="muted">Put a strain on the board by hand</div></div></button>
+    <label class="admitem switch"><span>👁</span><div><b>View as a regular user</b><div class="muted">See the board the way budtenders and shoppers see it</div></div><input type="checkbox" id="viewAsUser" role="switch"></label>
+  </div>
+</div></div>
+<div class="overlay" id="ovPlans" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="plansTitle">
+  <div class="sheet-head"><div><h2 id="plansTitle">BuffLow plans</h2><div class="muted">Free for shoppers. Paid plans for deal hunters and dispensaries.</div></div><button class="iconbtn" data-close aria-label="Close">✕</button></div>
+  <div class="plans">
+    <div class="plan"><h3>Shoppers</h3><div class="amt">Free</div><ul><li>Every store's flower prices, checked each morning</li><li>Today's sales and price drops</li><li>Strain research, parents and similar strains</li><li>Save strains you like</li></ul></div>
+    <div class="plan hl" id="planPlus"><h3>BuffLow Plus</h3><div class="amt" id="plusAmt"></div><ul><li>Alerts when a saved strain goes on sale or drops in price</li><li>Member-only deals from BuffLow partner stores</li><li>First look at new drops each morning</li></ul><div class="muted" id="plusNote"></div><a class="btn primary" id="plusJoin">Join the waitlist</a></div>
+    <div class="plan" id="planStore"><h3>Dispensaries</h3><div class="amt" id="storeAmt"></div><ul><li>Price match lookup at the counter</li><li>Daily list of everything competitors sell cheaper</li><li>Your deals pinned to the top of the Deals tab, with a Partner badge</li><li>Your own offer shown to every shopper</li><li>Member deals for BuffLow Plus shoppers</li></ul><a class="btn primary" id="storeJoin">Become a partner</a></div>
+  </div>
+  <div class="muted" id="plansContact" style="margin-top:10px"></div>
+</div></div>
+<div class="overlay" id="ovBrand" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="brandTitle">
+  <div class="sheet-head"><div><h2 id="brandTitle">💲 Plans &amp; contact</h2><div class="muted">What the plans page shows. Sign-up buttons email you.</div></div><button class="iconbtn" data-close aria-label="Close">✕</button></div>
+  <div class="field"><label for="bEmail">Sign-up email</label><input id="bEmail" type="email" maxlength="120" placeholder="you@example.com" autocomplete="off"></div>
+  <div class="field"><label for="bPlus">BuffLow Plus price</label><input id="bPlus" maxlength="40" placeholder="$4.99 a month"></div>
+  <div class="field"><label for="bStore">Dispensary price</label><input id="bStore" maxlength="40" placeholder="$100 a month"></div>
+  <div class="row"><input type="checkbox" id="bPlusOpen"> <label for="bPlusOpen">BuffLow Plus is open (otherwise it says "waitlist")</label></div>
+  <div style="margin-top:10px"><button class="btn primary" id="btnBrandSave">Save</button></div>
+  <p class="muted">Mark a store as a BuffLow Partner, and set its offer, in ⚙️ Admin → 🏪 Stores. The public website picks these up on the next sync.</p>
+</div></div>
+<div class="viewbar" id="viewBar" hidden>👁 Viewing as a regular user <button class="linkbtn" id="btnBackAdmin">Back to admin</button></div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+/*
+ * BuffLow product matcher
+ * -----------------------
+ * Turns messy dispensary menu names into a comparable product identity, then groups the same
+ * product across stores so prices can be compared (price match for every THC product, not just flower).
+ *
+ *   parse({ name, brand?, category?, price?, thc? })  -> parsed product (brand, type, extraction, strain, size, unit price, key)
+ *   matchAll(listOfStoreProducts)                     -> clusters of the same product at different stores
+ *   similarity(a, b)                                  -> 0..1 score for two parsed products
+ *
+ * Works in Node (module.exports) and in the browser (window.BuffLowMatch). No dependencies.
+ */
+(function (root) {
+  "use strict";
+
+  // ---------- known brands (Michigan market; extend freely) ----------
+  // key = canonical brand, value = extra spellings seen on menus
+  var BRANDS = {
+    "stiiizy": ["stiizy", "stizy", "stiiiizy", "stiiizy pods"],
+    "jeeter": ["jeeter juice", "baby jeeter"],
+    "pure options": ["pure", "pure options cannabis"],
+    "redbud roots": ["redbud", "red bud roots"],
+    "lume": ["lume cannabis", "lume cannabis co"],
+    "mkx": ["mkx oil", "mkx oil co"],
+    "element": ["element cannabis"],
+    "platinum vape": ["platinum", "plat vape", "pv"],
+    "rove": [],
+    "cookies": [],
+    "glorious cannabis": ["glorious", "glorious cannabis co"],
+    "north coast": ["north coast cannabis"],
+    "muha meds": ["muha"],
+    "wana": ["wana brands"],
+    "kiva": ["kiva confections"],
+    "camino": ["kiva camino"],
+    "cannalicious": ["cannalicious labs"],
+    "monster xtracts": ["monster extracts", "monster"],
+    "lowell": ["lowell farms", "lowell smokes"],
+    "packwoods": [],
+    "mitten extracts": ["mitten"],
+    "high life farms": ["hlf", "high life"],
+    "fresh coast": ["fresh coast extracts"],
+    "five star": ["five star extracts", "5 star"],
+    "light sky farms": ["light sky", "lsf"],
+    "pleasantrees": [],
+    "common citizen": [],
+    "viola": [],
+    "wyld": [],
+    "dragonfly": [],
+    "humblebee": ["humble bee"],
+    "society c": [],
+    "local grove": [],
+    "exclusive": ["exclusive brands"],
+    "michigan organic rub": ["mor"],
+    "terpene tanks": ["terp tanks"],
+    "drip": ["drip oils", "drip oils extracts"],
+    "church": ["church cannabis"],
+    "goodlyfe": ["goodlyfe farms"],
+    "fluresh": [],
+    "grown rogue": [],
+    "dacut": ["da cut", "deli"],
+    "bossy": [],
+    "galactic": [],
+    "faygo": [],
+    "hytek": [],
+    "peachy hash": ["peachy"],
+    "jars": [],
+    "house of dank": ["hod"],
+    "king of budz": ["kob"]
+  };
+
+  // ---------- product types ----------
+  // order matters: more specific first
+  var TYPES = [
+    ["disposable", /\b(disposable|dispo|all[ -]?in[ -]?one|aio|ready to use|rechargeable)\b/],
+    ["pod", /\b(pod|pods)\b/],
+    ["cart", /\b(cart|carts|cartridge|cartridges|510|vape|vapes|vaporizer)\b/],
+    ["infused_preroll", /\b(infused|diamond infused|kief (coated|rolled)|hash infused|caviar|moon ?rock pre ?roll)\b.*\b(pre ?rolls?|joints?|blunts?|cones?)\b|\b(pre ?rolls?|joints?|blunts?)\b.*\binfused\b/],
+    ["preroll", /\b(pre ?rolls?|prerolls?|joints?|blunts?|cones?|dogwalkers?|pr)\b/],
+    ["edible", /\b(gumm(y|ies)|chocolates?|chews?|mints?|cookies? \d|brownies?|candy|candies|lozenges?|hard candy|caramels?|bites|fruit chews|taffy|edibles?)\b/],
+    ["beverage", /\b(beverage|drink|soda|seltzer|shot|lemonade|tea|coffee|elixir)\b/],
+    ["tincture", /\b(tincture|drops|sublingual)\b/],
+    ["topical", /\b(topical|balm|lotion|salve|rub|transdermal|patch|bath bomb)\b/],
+    ["concentrate", /\b(badder|batter|budder|shatter|wax|sugar|sauce|crumble|diamonds?|rosin|resin|hash|kief|distillate|rso|syringe|dab|thca|isolate|live resin|jam|jelly|cold cure|fresh press|piatella|temple ball|bubble hash|ice water hash)\b/],
+    ["moonrock", /\b(moon ?rocks?|caviar|snow ?caps?)\b/],
+    ["flower", /\b(flower|buds?|smalls?|shake|popcorn|deli|eighth|quarter|ounce|zip|nugs?)\b/]
+  ];
+  var TYPE_FROM_CATEGORY = {
+    "flower": "flower", "pre-rolls": "preroll", "pre rolls": "preroll", "prerolls": "preroll", "pre-roll": "preroll",
+    "vaporizers": "cart", "vapes": "cart", "vape": "cart", "cartridges": "cart", "carts": "cart",
+    "concentrates": "concentrate", "concentrate": "concentrate", "edibles": "edible", "edible": "edible",
+    "beverages": "beverage", "drinks": "beverage", "tinctures": "tincture", "topicals": "topical",
+    "disposables": "disposable", "pre-roll: infused": "infused_preroll", "infused pre-rolls": "infused_preroll"
+  };
+
+  var CAT_MAP = null;
+  function catType(c) {
+    if (!CAT_MAP) { CAT_MAP = {}; Object.keys(TYPE_FROM_CATEGORY).forEach(function (k) { CAT_MAP[fold(k).replace(/[^a-z ]+/g, " ").replace(/\s+/g, " ").trim()] = TYPE_FROM_CATEGORY[k]; });
+      CAT_MAP["pre roll"] = CAT_MAP["pre rolls"] = "preroll"; CAT_MAP["vapes"] = CAT_MAP["vape"] = "cart"; CAT_MAP["infused pre roll"] = CAT_MAP["infused pre rolls"] = "infused_preroll"; }
+    return CAT_MAP[fold(c || "").replace(/[^a-z ]+/g, " ").replace(/\s+/g, " ").trim()] || null;
+  }
+  // a menu's own category wins over words in the name ("Candy Cake" flower is not candy); only these refinements are allowed
+  var REFINE = { cart: { disposable: 1, pod: 1 }, preroll: { infused_preroll: 1 }, flower: { moonrock: 1 }, concentrate: { cart: 1, pod: 1, disposable: 1 }, edible: { beverage: 1 } };
+
+  // ---------- extraction / material (part of the identity: a live resin cart is not a distillate cart) ----------
+  var EXTRACTS = [
+    ["live rosin", /\blive rosin\b|\bhash rosin\b|\bsolventless\b/],
+    ["live resin", /\blive resin\b|\blr\b/],
+    ["cured resin", /\bcured resin\b|\bcr\b/],
+    ["rosin", /\brosin\b/],
+    ["liquid diamonds", /\bliquid diamonds?\b/],
+    ["full spectrum", /\bfull spectrum\b|\bfso\b|\brso\b/],
+    ["distillate", /\bdistillate\b|\bdisty\b|\bdistilled\b|\bcdt\b/],
+    ["hash", /\bhash\b|\bkief\b/]
+  ];
+  var TEXTURES = ["badder", "batter", "budder", "shatter", "wax", "sugar", "sauce", "crumble", "diamonds", "jam", "jelly", "isolate"];
+
+  // words that describe the format, not the strain/flavor; removed before comparing strain names
+  var FILLER = ("pod pods cart carts cartridge cartridges 510 thread vape vapes vaporizer disposable dispo aio all in one ready to use rechargeable " +
+    "pre roll rolls preroll prerolls joint joints blunt blunts cone cones pack pk ct count x of " +
+    "gummy gummies chocolate chocolates chew chews edible edibles bites " +
+    "flower buds bud smalls small shake popcorn deli nugs nug eighth quarter half ounce oz zip whole " +
+    "concentrate badder batter budder shatter wax sugar sauce crumble diamonds diamond jam jelly isolate dab dabs " +
+    "live resin rosin cured hash kief distillate full spectrum liquid solventless fso rso lr cr " +
+    "infused thca thc cbd cbn cbg mg g gram grams indica sativa hybrid i s h ind sat hyb " +
+    "the and with by new limited edition reserve premium exotic craft select signature classic original sale special " +
+    "tier top shelf mid low strain cannabis marijuana weed mixed variety").split(" ");
+  var FILLER_SET = {}; FILLER.forEach(function (w) { FILLER_SET[w] = 1; });
+
+  // ---------- text helpers ----------
+  function fold(s) {
+    s = String(s == null ? "" : s);
+    if (s.normalize) s = s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+    return s.toLowerCase()
+      .replace(/[\u2018\u2019\u201c\u201d]/g, "'")
+      .replace(/[\u2013\u2014]/g, "-")
+      .replace(/[™®©]/g, "")
+      .replace(/\p{Extended_Pictographic}/gu, " ")
+      .replace(/&/g, " and ")
+      .replace(/\bpre[\s-]?rolls?\b/g, " pre roll ")
+      .replace(/\ball[\s-]in[\s-]one\b/g, " all in one ")
+      .replace(/\s+/g, " ").trim();
+  }
+  // collapse letter runs so stiiizy / stiizy / stiiiizy compare equal
+  function squeeze(w) { return w.replace(/([a-z])\1+/g, "$1"); }
+  function words(s) { return s.replace(/[^a-z0-9.\/ ]+/g, " ").split(/\s+/).filter(Boolean); }
+
+  // ---------- size ----------
+  var FRACTION_OZ = { "1/8": 3.5, "1/4": 7, "1/2": 14, "1": 28 };
+  function parseSize(t) {
+    var out = { grams: null, mg: null, count: null, text: "" };
+    var m;
+    // pack counts: "5pk", "5 pack", "(5)", "5 x 0.5g", "x5", "10ct", "2-pack"
+    if ((m = t.match(/\b(\d{1,3})\s*-?\s*(pk|pack|ct|count|pc|pcs|piece|pieces)\b/))) out.count = +m[1];
+    else if ((m = t.match(/\((\d{1,3})\)/))) out.count = +m[1];
+    else if ((m = t.match(/\b(\d{1,3})\s*x\s*(\d*\.?\d+)\s*(g|gram|grams|mg)\b/))) out.count = +m[1];
+    else if ((m = t.match(/\bx\s*(\d{1,3})\b/))) out.count = +m[1];
+    // weight in grams (".5g", "0.5 g", "1 gram", "3.5g")
+    var gm = t.match(/(\d*\.?\d+)\s*(g|gram|grams|gr)\b(?!\s*thc)/);
+    if (gm) out.grams = +gm[1];
+    // ounces: "1/8 oz", "1/8th", "eighth", "1oz", "half oz", "quarter"
+    if (out.grams == null) {
+      if ((m = t.match(/\b(1\/8|1\/4|1\/2|1)\s*(oz|ounce|th)\b/))) out.grams = FRACTION_OZ[m[1]];
+      else if (/\beighth\b/.test(t)) out.grams = 3.5;
+      else if (/\bquarter\b/.test(t)) out.grams = 7;
+      else if (/\bhalf( oz| ounce)?\b/.test(t) && /\b(oz|ounce|half oz)\b/.test(t)) out.grams = 14;
+      else if ((m = t.match(/(\d*\.?\d+)\s*(oz|ounce)\b/))) out.grams = Math.round(+m[1] * 28 * 10) / 10;
+    }
+    // total THC milligrams (edibles, beverages, tinctures): "100mg", "200 mg thc"
+    var mm = t.match(/(\d{1,5}(?:\.\d+)?)\s*mg\b/g);
+    if (mm) {
+      var vals = mm.map(function (x) { return parseFloat(x); });
+      out.mg = Math.max.apply(null, vals); // the pack total is the biggest number ("100mg (10x10mg)")
+    }
+    var bits = [];
+    if (out.count) bits.push(out.count + "pk");
+    if (out.grams != null) bits.push(out.grams + "g");
+    if (out.mg != null) bits.push(out.mg + "mg");
+    out.text = bits.join(" ");
+    return out;
+  }
+  function stripSize(t) {
+    return t.replace(/\b(1\/8|1\/4|1\/2)\s*(oz|ounce|th)?\b/g, " ")
+      .replace(/\b\d{1,3}\s*-?\s*(pk|pack|ct|count|pc|pcs|piece|pieces)\b/g, " ")
+      .replace(/\(\d{1,3}\)/g, " ")
+      .replace(/\b\d{1,3}\s*x\s*\d*\.?\d+\s*(g|gram|grams|mg)\b/g, " ")
+      .replace(/\bx\s*\d{1,3}\b/g, " ")
+      .replace(/\d*\.?\d+\s*(g|gram|grams|gr|mg|oz|ounce|th)\b/g, " ")
+      .replace(/\b(1\/8|1\/4|1\/2)\b/g, " ")
+      .replace(/\b\d+(\.\d+)?\s*%/g, " ")
+      .replace(/\bthc\s*:?\s*\d+(\.\d+)?/g, " ");
+  }
+
+  // ---------- THC ----------
+  function parseThc(t, given) {
+    var n = typeof given === "number" ? given : parseFloat(given);
+    if (!isNaN(n) && n > 0 && n <= 100) return n;
+    var m = t.match(/(?:thc|total thc|thca)\s*:?\s*(\d{1,2}(?:\.\d+)?)\s*%/) || t.match(/(\d{1,2}(?:\.\d+)?)\s*%\s*(?:thc|thca)?/);
+    return m ? +m[1] : null;
+  }
+
+  // ---------- brand ----------
+  var BRAND_INDEX = [];
+  Object.keys(BRANDS).forEach(function (b) {
+    [b].concat(BRANDS[b]).forEach(function (alias) { BRAND_INDEX.push({ brand: b, alias: fold(alias), sq: squeeze(fold(alias)) }); });
+  });
+  BRAND_INDEX.sort(function (a, b) { return b.alias.length - a.alias.length; }); // longest alias first
+  var BRAND_SUFFIX = /\b(concentrates?|extracts?|farms?|cannabis|co|company|llc|inc|brands?|labs?|mi|michigan|oils?|gardens?|growers?|cultivation)\b/g;
+  function brandBase(s) { return squeeze(fold(s).replace(/[^a-z0-9 ]+/g, " ").replace(BRAND_SUFFIX, " ").replace(/\s+/g, " ").trim()); }
+  function findBrand(t, given) {
+    var g = fold(given || "");
+    if (g) {
+      for (var i = 0; i < BRAND_INDEX.length; i++) if (BRAND_INDEX[i].alias === g || BRAND_INDEX[i].sq === squeeze(g)) return { brand: BRAND_INDEX[i].brand, alias: g };
+      var base = brandBase(g);
+      for (var k = 0; k < BRAND_INDEX.length; k++) if (brandBase(BRAND_INDEX[k].alias) === base) return { brand: BRAND_INDEX[k].brand, alias: g };
+      return { brand: base || squeeze(g), alias: g, unknown: true };
+    }
+    var sq = squeeze(t);
+    for (var j = 0; j < BRAND_INDEX.length; j++) {
+      var a = BRAND_INDEX[j];
+      if (a.alias.length < 3) continue; // too short to trust inside a name (pv, hlf ...) unless given as the brand field
+      var re = new RegExp("(^|[^a-z0-9])" + a.sq.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "([^a-z0-9]|$)");
+      if (re.test(sq)) return { brand: a.brand, alias: a.alias };
+    }
+    return { brand: "", alias: "" };
+  }
+  function removeAlias(t, alias) {
+    if (!alias) return t;
+    var sq = squeeze(alias);
+    return t.split(" ").filter(function (w) { return sq.split(" ").indexOf(squeeze(w)) < 0; }).join(" ");
+  }
+
+  // ---------- type / extraction ----------
+  function findType(t, category) {
+    var fromCat = catType(category);
+    for (var i = 0; i < TYPES.length; i++) if (TYPES[i][1].test(t)) {
+      var hit = TYPES[i][0];
+      if (fromCat && fromCat !== hit && !(REFINE[fromCat] && REFINE[fromCat][hit])) return fromCat;
+      return hit;
+    }
+    if (fromCat) return fromCat;
+    if (/\binfused\b/.test(t)) return "infused_preroll";          // "Baby Jeeter Infused - Peaches"
+    return "";
+  }
+  function findExtract(t) {
+    for (var i = 0; i < EXTRACTS.length; i++) if (EXTRACTS[i][1].test(t)) return EXTRACTS[i][0];
+    return "";
+  }
+  function findTexture(t) {
+    for (var i = 0; i < TEXTURES.length; i++) if (new RegExp("\\b" + TEXTURES[i].replace(/s$/, "") + "s?\\b").test(t)) return TEXTURES[i].replace(/^batter$/, "badder").replace(/^budder$/, "badder");
+    return "";
+  }
+
+  // ---------- strain / flavor ----------
+  function strainPart(t) {
+    var w = words(t).filter(function (x) {
+      return !FILLER_SET[x] && !/^\d*\.\d+$/.test(x) && x.length > 0 && x !== "-" && !/^\d+\/\d+$/.test(x);
+    });
+    // "Blue Dream [H]" -> leaning tags already removed via filler; drop leftover single letters
+    w = w.filter(function (x) { return x.length > 1 || /\d/.test(x); });
+    return w.join(" ");
+  }
+  function strainKey(s) {
+    // order-free, spelling-tolerant key: squeeze letters, z->s at word end, sort words
+    return s.split(" ").filter(Boolean).map(function (x) { return squeeze(x.replace(/z/g, "s")); }).sort().join(" ");
+  }
+
+  // ---------- unit price ----------
+  function unitPrice(p) {
+    if (p.price == null) return null;
+    var count = p.size.count || 1;
+    if ((p.type === "edible" || p.type === "beverage" || p.type === "tincture" || p.type === "topical") && p.size.mg) {
+      return { per: "100mg", value: Math.round(p.price / p.size.mg * 100 * 100) / 100 };
+    }
+    if (p.size.grams) return { per: "g", value: Math.round(p.price / (p.size.grams * (p.size.count && p.type !== "flower" ? count : 1)) * 100) / 100 };
+    return { per: "each", value: Math.round(p.price / count * 100) / 100 };
+  }
+
+  // ---------- parse ----------
+  function parse(item) {
+    item = item || {};
+    var raw = String(item.name || "");
+    if (!item.brand) { var pms = raw.match(/\(([^()]*[a-z][^()]*)\)/gi); var pm = pms && pms[pms.length - 1];
+      if (pm && !/\d\s*(g|mg|oz|pk|pack|ct)\b/i.test(pm) && !/^\((i|s|h|indica|sativa|hybrid)\)$/i.test(pm)) { item = Object.assign({}, item, { brand: pm.slice(1, -1) }); raw = raw.replace(pm, " ").replace(/\s+/g, " ").trim(); } }
+    var t = fold(raw + (item.variant ? " " + item.variant : ""));
+    var size = parseSize(t);
+    var b = findBrand(t, item.brand);
+    var rest = removeAlias(stripSize(t), b.alias || (b.brand && b.brand));
+    if (b.brand && !item.brand) rest = removeAlias(rest, b.brand);
+    var type = findType(t, item.category);
+    var thc = parseThc(t, item.thc);
+    var band = thc == null ? "" : thc >= 50 ? "extract" : "plant";
+    var edibleish = type === "edible" || type === "beverage" || type === "tincture" || type === "topical";
+    // "1000mg" on a vape or concentrate means 1 gram of oil, not 1000mg of THC
+    if (size.grams == null && size.mg != null && !edibleish && (band === "extract" || type === "cart" || type === "pod" || type === "disposable" || type === "concentrate" || (!type && size.mg >= 300))) {
+      size.grams = Math.round(size.mg / 1000 * 1000) / 1000; size.mg = null; size.text = (size.count ? size.count + "pk " : "") + size.grams + "g";
+    }
+    if (!type) type = band === "extract" ? "extract" : size.mg != null && size.grams == null ? "edible" : band === "plant" || size.grams != null ? (size.grams >= 3.5 ? "flower" : "plant") : "other";
+    var extract = findExtract(t);
+    var texture = type === "concentrate" ? findTexture(t) : "";
+    var strain = strainPart(rest);
+    var p = {
+      raw: raw, store: item.store || null, src: item, price: item.price == null ? null : +item.price,
+      brand: b.brand, brandKnown: !!b.brand && !b.unknown, brandLabel: b.unknown ? String(item.brand).trim() : b.brand,
+      type: type, extract: extract, texture: texture,
+      strain: strain, strainKey: strainKey(strain),
+      size: size, thc: thc, band: band || (({ cart:1, pod:1, disposable:1, concentrate:1, extract:1 })[type] ? "extract" : ({ flower:1, preroll:1, plant:1, moonrock:0 })[type] ? "plant" : "")
+    };
+    p.unit = unitPrice(p);
+    // exact identity key: same key = same product
+    p.key = [p.brand || "?", p.type, p.extract || "-", p.texture || "-", p.strainKey || "?", sizeKey(p)].join("|");
+    return p;
+  }
+  function sizeKey(p) {
+    var s = p.size;
+    if ((p.type === "edible" || p.type === "beverage" || p.type === "tincture") && (s.mg != null || s.grams == null)) return (s.mg != null ? s.mg + "mg" : "?") + (s.count ? "/" + s.count : "");
+    return (s.grams != null ? s.grams + "g" : "?") + (s.count && s.count > 1 ? "x" + s.count : "");
+  }
+
+  // ---------- fuzzy similarity ----------
+  function lev(a, b) {
+    if (a === b) return 0;
+    var m = a.length, n = b.length; if (!m) return n; if (!n) return m;
+    var prev = new Array(n + 1), cur = new Array(n + 1), i, j;
+    for (j = 0; j <= n; j++) prev[j] = j;
+    for (i = 1; i <= m; i++) {
+      cur[0] = i;
+      for (j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      var tmp = prev; prev = cur; cur = tmp;
+    }
+    return prev[n];
+  }
+  function wordSim(a, b) { var d = lev(a, b); return 1 - d / Math.max(a.length, b.length); }
+  // token-set similarity: each word finds its best partner (tolerates typos and word order)
+  function strainSim(a, b) {
+    if (!a && !b) return 1; if (!a || !b) return 0;
+    if (a === b) return 1;
+    var A = a.split(" "), B = b.split(" ");
+    function side(X, Y) { return X.reduce(function (s, x) { var best = 0; Y.forEach(function (y) { best = Math.max(best, wordSim(x, y)); }); return s + best; }, 0) / X.length; }
+    return Math.min(side(A, B), side(B, A));
+  }
+  function sameSize(a, b) {
+    var sa = a.size, sb = b.size;
+    var cA = sa.count || 1, cB = sb.count || 1;
+    if (cA !== cB) return false;
+    if ((a.type === "edible" || a.type === "beverage" || a.type === "tincture") && (sa.mg != null || sb.mg != null)) return sa.mg != null && sb.mg != null && Math.abs(sa.mg - sb.mg) <= 0.02 * Math.max(sa.mg, sb.mg);
+    if (sa.grams == null || sb.grams == null) return sa.grams == null && sb.grams == null;
+    return Math.abs(sa.grams - sb.grams) <= 0.05 * Math.max(sa.grams, sb.grams);
+  }
+  var COMPAT = { cart: { pod: 0 }, pod: { cart: 0 } }; // carts and pods are different products
+  var GENERIC = { extract: { cart:1, pod:1, disposable:1, concentrate:1 }, plant: { flower:1, preroll:1 } };
+  function typeFit(a, b) {
+    if (a.type === b.type) return 1;
+    if (GENERIC[a.type] && GENERIC[a.type][b.type]) return 0.95;   // unknown oil product vs a named cart: possible, a bit less sure
+    if (GENERIC[b.type] && GENERIC[b.type][a.type]) return 0.95;
+    return 0;
+  }
+  // batches vary a few points; a 10-point gap means a different product (e.g. a plain vs an infused pre-roll)
+  function thcClose(a, b) { return a.thc == null || b.thc == null || Math.abs(a.thc - b.thc) <= (a.band === "extract" ? 12 : 8); }
+  // same product rarely costs 3.5x more at one store than another; a bigger gap usually means a different size or pack
+  function priceClose(a, b) { return !(a.price > 0 && b.price > 0) || Math.max(a.price, b.price) / Math.min(a.price, b.price) <= 3.5; }
+  function similarity(a, b) {
+    var tf = typeFit(a, b); if (!tf) return 0;
+    if (a.band && b.band && a.band !== b.band) return 0;           // 28% THC flower is never the same thing as an 80% THC cart
+    if (!thcClose(a, b)) return 0;
+    if (!priceClose(a, b)) return 0;
+    if (a.brand && b.brand && squeeze(a.brand) !== squeeze(b.brand)) return 0;
+    if (!sameSize(a, b)) return 0;
+    if (a.extract && b.extract && a.extract !== b.extract) return 0;
+    if (a.texture && b.texture && a.texture !== b.texture) return 0;
+    var s = strainSim(a.strainKey, b.strainKey);
+    if (!a.brand || !b.brand) s *= 0.9;                         // unknown brand: be stricter
+    if (!a.extract !== !b.extract) s *= 0.95;                   // one names the extract, the other doesn't
+    s *= tf;
+    return Math.round(s * 1000) / 1000;
+  }
+
+  // ---------- cluster across stores ----------
+  // items: [{store, name, brand?, category?, price?, thc?}] ; returns [{key, label, items:[parsed...], stores, cheapest}]
+  function matchAll(items, opts) {
+    opts = opts || {};
+    var threshold = opts.threshold || 0.88;
+    var parsed = items.map(parse);
+    var byKey = {}, clusters = [], buckets = {};
+    // candidates for fuzzy matching live in buckets (product family + brand + size), so 25,000 products stay fast
+    function fam(p) { return p.band === "extract" || GENERIC.extract[p.type] || p.type === "extract" ? "x" : p.band === "plant" || GENERIC.plant[p.type] || p.type === "plant" ? "p" : p.type; }
+    function bucketOf(p) { return fam(p) + "|" + (p.brand ? squeeze(p.brand) : "?") + "|" + sizeKey(p); }
+    parsed.forEach(function (p) {
+      var hit = (byKey[p.key] || []).filter(function (c) { return thcClose(c.head, p) && priceClose(c.head, p); })[0];
+      if (hit) { hit.items.push(p); return; }
+      // fuzzy: compare to clusters of the same type+brand+size bucket
+      var best = null, bestS = 0;
+      (buckets[bucketOf(p)] || []).forEach(function (c) {
+        if (!typeFit(c.head, p)) return;
+        var s = similarity(c.head, p);
+        if (s > bestS) { bestS = s; best = c; }
+      });
+      if (best && bestS >= threshold) { best.items.push(p); best.fuzzy = true; (byKey[p.key] = byKey[p.key] || []).push(best); return; }
+      var c = { key: p.key, head: p, items: [p], fuzzy: false };
+      clusters.push(c); (byKey[p.key] = byKey[p.key] || []).push(c);
+      (buckets[bucketOf(p)] = buckets[bucketOf(p)] || []).push(c);
+    });
+    return clusters.map(function (c) {
+      var priced = c.items.filter(function (p) { return p.price != null; }).sort(function (a, b) { return a.price - b.price; });
+      var storesSeen = {}; c.items.forEach(function (p) { if (p.store) storesSeen[p.store] = 1; });
+      return {
+        key: c.key, fuzzy: c.fuzzy, label: label(c.head), type: c.head.type, brand: c.head.brand,
+        stores: Object.keys(storesSeen), items: c.items, cheapest: priced[0] || null,
+        spread: priced.length > 1 ? Math.round((priced[priced.length - 1].price - priced[0].price) * 100) / 100 : 0
+      };
+    });
+  }
+  function title(s) { return s.replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); }); }
+  var TYPE_LABEL = { flower: "Flower", preroll: "Pre-roll", infused_preroll: "Infused pre-roll", cart: "Cart", pod: "Pod", disposable: "Disposable",
+    concentrate: "Concentrate", extract: "Vape or concentrate", plant: "Flower or pre-roll", edible: "Edible", beverage: "Drink", tincture: "Tincture", topical: "Topical", moonrock: "Moon rocks", other: "Other" };
+  function label(p) {
+    return [p.brandLabel ? (p.brandKnown ? title(p.brandLabel) : p.brandLabel) : "", p.strain ? title(p.strain) : "", p.extract ? title(p.extract) : "", p.texture ? title(p.texture) : "",
+      TYPE_LABEL[p.type] || p.type, p.size.text].filter(Boolean).join(" · ");
+  }
+
+  // price match: for one store's product, list cheaper offers elsewhere
+  function cheaperElsewhere(clusters, store) {
+    var out = [];
+    clusters.forEach(function (c) {
+      var mine = c.items.filter(function (p) { return p.store === store && p.price != null; });
+      if (!mine.length) return;
+      var my = Math.min.apply(null, mine.map(function (p) { return p.price; }));
+      c.items.forEach(function (p) {
+        if (p.store !== store && p.price != null && p.price < my) out.push({ product: c.label, yours: my, theirs: p.price, store: p.store, gap: Math.round((my - p.price) * 100) / 100, fuzzy: c.fuzzy });
+      });
+    });
+    return out.sort(function (a, b) { return b.gap - a.gap; });
+  }
+
+  var api = { parse: parse, matchAll: matchAll, similarity: similarity, cheaperElsewhere: cheaperElsewhere, parseSize: parseSize, fold: fold, BRANDS: BRANDS, version: "1.0" };
+  if (typeof module === "object" && module.exports) module.exports = api;
+  else root.BuffLowMatch = api;
+})(typeof window !== "undefined" ? window : this);
+
+</script>
+<script>
+(function(){
+  "use strict";
+  var FLAVORS = { gas:"⛽ Gas", funk:"🧄 Funk", candy:"🍬 Candy", dessert:"🍰 Dessert", fruity:"🍓 Fruity", tropical:"🍍 Tropical", citrus:"🍋 Citrus", earthy:"🌰 Earthy", herbal:"🌿 Herbal", spicy:"🌶️ Spicy", floral:"🌸 Floral" };
+  var TYPES = { flower:"Flower", moonrock:"Moon rocks", snowcap:"Snowcaps" };
+  var PAGE = 40;
+  var MODE = window.STRAINZ_MODE === "public" || window.STRAINZ_MODE === "store" ? window.STRAINZ_MODE : "artifact";
+  var db = null, user = null, isAdmin = false, viewAsUser = false;
+  try{ viewAsUser = localStorage.getItem("strainz_viewas") === "1"; }catch(e){}
+  function adminView(){ return isAdmin && !viewAsUser; }
+  var strains = {}, stores = {}, shown = PAGE, openId = null;
+  function $(id){ return document.getElementById(id); }
+  function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+  function toast(t){ var el = $("toast"); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function(){ el.hidden = true; }, 2600); }
+  function slugify(s){ return String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80); }
+  function leanClass(l){ return "lean-" + String(l || "").replace(/\s+/g, "-"); }
+  function leanGroup(d){ var l = d.leaning || ""; if(/^Indica/.test(l)) return "indica"; if(/^Sativa/.test(l)) return "sativa"; return l; }
+  function niceDate(iso){ try{ return new Date(iso).toLocaleDateString(undefined, { month:"short", day:"numeric", year:"numeric" }); }catch(e){ return ""; } }
+  function storeIds(d){ return Array.isArray(d.stores) ? d.stores.filter(function(id){ return stores[id]; }) : []; }
+  function researchScore(d){ var n = 0; if(d.leaning && d.leaning !== "Unknown") n++; if(d.lineage && d.lineage.length) n++; if(d.flavors && d.flavors.length) n++; if(d.terpenes && d.terpenes.length) n++; if(d.botConfidence === "") n++; return n; }
+
+  // ---------- theme ----------
+  try{ var th = localStorage.getItem("strainz_theme"); if(th) document.documentElement.setAttribute("data-theme", th); }catch(e){}
+  $("btnTheme").addEventListener("click", function(){
+    var dark = document.documentElement.getAttribute("data-theme") === "dark" || (!document.documentElement.getAttribute("data-theme") && matchMedia("(prefers-color-scheme: dark)").matches);
+    var nx = dark ? "light" : "dark"; document.documentElement.setAttribute("data-theme", nx);
+    try{ localStorage.setItem("strainz_theme", nx); }catch(e){}
+  });
+
+  // ---------- menu helpers ----------
+  var DAY = 864e5, EVT_DAYS = 14;
+  var view = "all", byName = {}, crossIdx = {}, listCtx = null, savedPending = null;
+  var watch = {}, uid = null, watchLocal = false;
+  function daysAgo(ymd){ if(!ymd) return 1e9; var t = Date.parse(String(ymd).slice(0, 10) + "T12:00:00Z"); return isNaN(t) ? 1e9 : (Date.now() - t) / DAY; }
+  function shortDate(ymd){ var t = Date.parse(String(ymd).slice(0, 10) + "T12:00:00Z"); return isNaN(t) ? "" : new Date(t).toLocaleDateString(undefined, { month:"short", day:"numeric" }); }
+  function num(v){ return typeof v === "number" && isFinite(v) ? v : null; }
+  function menuAt(d, sid){ var m = d.menu && d.menu[sid]; return m && typeof m === "object" ? m : null; }
+  function bestPrice(d, only){
+    var b = null;
+    storeIds(d).forEach(function(sid){
+      if(only && sid !== only) return;
+      var m = menuAt(d, sid); if(!m) return;
+      var pr = num(m.price); if(pr === null || pr <= 0) return;
+      var pg = num(m.perG), key = pg !== null ? pg : pr / 3.5;
+      if(!b || key < b.key) b = { key:key, price:pr, size:typeof m.size === "string" ? m.size : "", sid:sid };
+    });
+    return b;
+  }
+  function topThc(d, only){
+    var t = null;
+    storeIds(d).forEach(function(sid){ if(only && sid !== only) return; var m = menuAt(d, sid), v = m ? num(m.thc) : null; if(v !== null && v > 0 && v < 100 && (t === null || v > t)) t = v; });
+    return t;
+  }
+  function money(n){ return "$" + (n % 1 ? n.toFixed(2) : String(n)); }
+  function priceTxt(p){ return money(p.price) + (p.size ? " / " + p.size : ""); }
+  function events(d){
+    var out = [], st = storeIds(d);
+    [["back", d.back], ["new", d.firstSeen]].forEach(function(pair){
+      var o = pair[1] && typeof pair[1] === "object" ? pair[1] : {};
+      Object.keys(o).forEach(function(sid){
+        if(st.indexOf(sid) >= 0 && daysAgo(o[sid]) <= EVT_DAYS && !out.some(function(e){ return e.sid === sid; })) out.push({ type:pair[0], sid:sid, date:String(o[sid]) });
+      });
+    });
+    return out.sort(function(a, b){ return b.date.localeCompare(a.date); });
+  }
+  function goneList(d){
+    var o = d.gone && typeof d.gone === "object" ? d.gone : {}, st = storeIds(d);
+    return Object.keys(o).filter(function(sid){ return stores[sid] && st.indexOf(sid) < 0 && daysAgo(o[sid]) <= 60; })
+      .map(function(sid){ return { sid:sid, last:(d.seen || {})[sid] || o[sid] }; });
+  }
+  function buildIndex(){
+    byName = {}; crossIdx = {};
+    Object.keys(strains).forEach(function(id){
+      var d = strains[id], k = normName(d.name);
+      if(k && (!byName[k] || storeIds(d).length > storeIds(strains[byName[k]]).length)) byName[k] = id;
+      (Array.isArray(d.aka) ? d.aka : []).forEach(function(a){ var ak = normName(a); if(ak && !byName[ak]) byName[ak] = id; });
+      (d.lineage || []).forEach(function(p){ var pk = normName(p); if(pk) (crossIdx[pk] = crossIdx[pk] || []).push(id); });
+    });
+  }
+  function lc(s){ return String(s || "").toLowerCase(); }
+  function similar(id){
+    var d = strains[id], terps = (d.terpenes || []).slice(0, 3).map(lc), fl = d.flavors || [], par = (d.lineage || []).map(normName), lg = leanGroup(d), me = normName(d.name);
+    if(!terps.length && !fl.length && !par.length) return [];
+    var out = [];
+    Object.keys(strains).forEach(function(k){
+      if(k === id) return;
+      var e = strains[k]; if(!storeIds(e).length || normName(e.name) === me) return;
+      var s = 0;
+      (e.terpenes || []).slice(0, 3).forEach(function(t){ if(terps.indexOf(lc(t)) >= 0) s += 2; });
+      (e.flavors || []).forEach(function(f){ if(fl.indexOf(f) >= 0) s += 1.5; });
+      (e.lineage || []).forEach(function(p){ var pk = normName(p); if(par.indexOf(pk) >= 0) s += 3; if(pk === me) s += 3; });
+      if(par.indexOf(normName(e.name)) >= 0) s += 3;
+      if(lg && leanGroup(e) === lg) s += 1;
+      if(s >= 4.5) out.push({ id:k, s:s });
+    });
+    return out.sort(function(a, b){ return b.s - a.s || storeIds(strains[b.id]).length - storeIds(strains[a.id]).length; }).slice(0, 8);
+  }
+  function isPartner(s){ return !!(s && s.partner); }
+  function pbadge(){ return '<span class="pbadge">★ Partner</span>'; }
+  function offerHtml(s){ return offerLive(s) ? '<div class="offer">' + esc(s.offer) + '<small>BuffLow partner offer' + (s.offerUntil ? ' · until ' + esc(shortDate(s.offerUntil)) : '') + '</small></div>' : ''; }
+  function offerLive(s){ return !!(s && s.partner && s.offer && (!s.offerUntil || s.offerUntil >= todayStr())); }
+  function todayStr(){ var d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+  function dealAt(d, sid){
+    var m = menuAt(d, sid); if(!m) return null;
+    var pr = num(m.price); if(pr === null || pr <= 0) return null;
+    var was = num(m.was), prev = num(m.prevPrice), out = null;
+    if(was !== null && was > pr) out = { kind:"sale", label:"Sale", text:money(pr) + " (was " + money(was) + ")", score:1 + (was - pr) / was };
+    if(prev !== null && prev > pr && daysAgo(m.dropAt) <= 14){
+      var dr = { kind:"drop", label:"Price drop", text:"Down " + money(Math.round((prev - pr) * 100) / 100) + (m.dropAt ? " since " + shortDate(m.dropAt) : ""), score:0.9 + (prev - pr) / prev };
+      if(!out || dr.score > out.score) out = dr;
+    }
+    if(!out){
+      var pg = num(m.perG), next = null;
+      if(pg !== null) storeIds(d).forEach(function(o){ if(o === sid) return; var mm = menuAt(d, o), v = mm ? num(mm.perG) : null; if(v !== null && (next === null || v < next)) next = v; });
+      if(pg !== null && next !== null && pg <= next * 0.9){ var pct = Math.round((1 - pg / next) * 100); out = { kind:"best", label:"Cheapest in town", text:pct + "% under the next store", score:pct / 100 }; }
+    }
+    return out;
+  }
+  function storeDeals(sid, rows){
+    var out = [];
+    rows.forEach(function(r){ if(storeIds(r.d).indexOf(sid) < 0) return; var dl = dealAt(r.d, sid); if(dl) out.push({ id:r.id, d:r.d, deal:dl }); });
+    return out.sort(function(a, b){ return b.deal.score - a.deal.score || String(a.d.name).localeCompare(String(b.d.name)); });
+  }
+  function dealRowHtml(x, sid){
+    var m = menuAt(x.d, sid), t = m ? num(m.thc) : null;
+    return '<button class="card dealrow" data-id="' + esc(x.id) + '"><div class="cardtop"><h3>' + esc(x.d.name) + '</h3><span class="price">' + esc(money(num(m.price)) + (m.size ? " / " + m.size : "")) + '</span></div>' +
+      '<div class="row"><span class="chip deal ' + x.deal.kind + '">' + esc(x.deal.label) + '</span><span class="muted">' + esc(x.deal.text) + (t !== null && t > 0 && t < 100 ? ' · ' + t + '% THC' : '') + '</span></div>' +
+      (x.d.grower ? '<div class="muted">' + esc(x.d.grower) + '</div>' : '') + '</button>';
+  }
+  function renderDeals(){
+    var rows = filtered(), fs = $("fStore").value, ids = Object.keys(stores).filter(function(sid){ return !fs || fs === "__parents" || sid === fs; });
+    var groups = ids.map(function(sid){ return { sid:sid, deals:storeDeals(sid, rows) }; }).filter(function(g){ return g.deals.length; })
+      .concat(ids.filter(function(sid){ return offerLive(stores[sid]) && !storeDeals(sid, rows).length; }).map(function(sid){ return { sid:sid, deals:[] }; }))
+      .sort(function(a, b){ return (isPartner(stores[b.sid]) ? 1 : 0) - (isPartner(stores[a.sid]) ? 1 : 0) || b.deals.length - a.deals.length || String(stores[a.sid].name).localeCompare(String(stores[b.sid].name)); });
+    var total = groups.reduce(function(n, g){ return n + g.deals.length; }, 0);
+    $("count").textContent = total + " deal" + (total === 1 ? "" : "s") + " at " + groups.length + " dispensar" + (groups.length === 1 ? "y" : "ies");
+    $("list").innerHTML = groups.length ? groups.map(function(g){
+      var s = stores[g.sid], show = fs ? g.deals : g.deals.slice(0, isPartner(s) ? 8 : 5);
+      return '<section class="dstore' + (isPartner(s) ? ' partner' : '') + '"><div class="dhead"><div><h3>' + esc(s.name) + (isPartner(s) ? ' ' + pbadge() : '') + '</h3><div class="muted">' + g.deals.length + ' deal' + (g.deals.length === 1 ? '' : 's') + ' · ' + esc(storeStatus(s)) + '</div></div><button class="btn" data-store-deals="' + esc(g.sid) + '">' + (g.deals.length > show.length ? 'All ' + g.deals.length + ' ›' : 'Store ›') + '</button></div>' + offerHtml(s) +
+        show.map(function(x){ return dealRowHtml(x, g.sid); }).join("") + '</section>';
+    }).join("") : '<div class="empty">No deals right now. Sales and price drops show up after the Menu Sweep reads a store\'s menu twice; "cheapest in town" shows when a strain is at 2+ stores.</div>';
+  }
+  function storeCounts(){ var c = {}; Object.keys(strains).forEach(function(k){ storeIds(strains[k]).forEach(function(s){ c[s] = (c[s] || 0) + 1; }); }); return c; }
+  function storeStatus(s){
+    var now = Date.now(), chk = Date.parse(s.jcCheckedAt || ""), clm = Date.parse(s.jcClaimedAt || "");
+    if(!isNaN(clm) && now - clm < 36e5 && (isNaN(chk) || clm > chk)) return "being read now";
+    if(s.jcMissing) return "menu not online";
+    if(!isNaN(chk)) return "menu read " + niceDate(s.jcCheckedAt) + (s.jcCount ? " · " + s.jcCount + " flower" : "");
+    return "menu not read yet";
+  }
+
+  // ---------- watchlist (private to each viewer) ----------
+  try{ var wl = JSON.parse(localStorage.getItem("strainz_watch") || "{}"); if(wl && typeof wl === "object") watch = wl; }catch(e){}
+  function saveWatchLocal(){ try{ localStorage.setItem("strainz_watch", JSON.stringify(watch)); }catch(e){} }
+  function newSince(id){ var w = watch[id], d = strains[id]; if(!w || !d) return []; var had = Array.isArray(w.stores) ? w.stores : []; return storeIds(d).filter(function(s){ return had.indexOf(s) < 0; }); }
+  function freshFor(id){ return view === "saved" && savedPending ? (savedPending[id] || []) : newSince(id); }
+  function writeWatch(id){
+    if(!uid || watchLocal) return;
+    var ref = db.doc("data/users/" + uid + "/" + id);
+    (watch[id] ? ref.set({ slug:id, stores:watch[id].stores, at:new Date().toISOString() }) : ref.delete()).catch(function(){ watchLocal = true; });
+  }
+  function toggleWatch(id){
+    var on = !watch[id];
+    if(on) watch[id] = { stores: storeIds(strains[id]) }; else delete watch[id];
+    saveWatchLocal(); writeWatch(id); render();
+    toast(on ? "Saved. A 🔔 shows when it turns up at another store." : "Removed from Saved.");
+  }
+  function ackSaved(){
+    savedPending = {};
+    Object.keys(watch).forEach(function(id){ var f = newSince(id); if(f.length){ savedPending[id] = f; watch[id] = { stores: storeIds(strains[id]) }; writeWatch(id); } });
+    saveWatchLocal();
+  }
+  function updateBadge(){
+    var n = Object.keys(watch).filter(function(id){ return newSince(id).length; }).length;
+    $("savedBadge").textContent = n; $("savedBadge").hidden = !n;
+  }
+  function loadWatch(){
+    if(!user || typeof user.id !== "function"){ watchLocal = true; return; }
+    Promise.resolve(user.id()).then(function(id){
+      if(!id){ watchLocal = true; return; }
+      uid = id;
+      db.collection("data/users/" + uid).limit(1000).onSnapshot(function(snap){
+        if(watchLocal) return;
+        var m = {};
+        snap.docs.forEach(function(d){ var x = d.data() || {}; if(x.slug) m[d.id] = { stores: Array.isArray(x.stores) ? x.stores.slice() : [] }; });
+        if(snap.metadata && snap.metadata.fromCache && !snap.docs.length) return;
+        // first load: carry over anything saved on this device before
+        if(!loadWatch.done){ loadWatch.done = true; Object.keys(watch).forEach(function(k){ if(!m[k]){ m[k] = watch[k]; watch[k] = m[k]; writeWatch(k); } }); }
+        watch = m; saveWatchLocal(); render();
+      }, function(){ watchLocal = true; });
+    }).catch(function(){ watchLocal = true; });
+  }
+
+  // ---------- list ----------
+  function filtered(){
+    var q = $("q").value.trim().toLowerCase(), fsRaw = $("fStore").value, onlyParents = fsRaw === "__parents", fs = onlyParents ? "" : fsRaw, fl = $("fLean").value, ff = $("fFlavor").value, ft = $("fType").value, fth = Number($("fThc").value) || 0;
+    var rows = Object.keys(strains).map(function(id){ return { id:id, d:strains[id] }; }).filter(function(r){
+      var d = r.d;
+      if(view === "saved" && !watch[r.id]) return false;
+      if(view === "new"){ r.ev = events(d).filter(function(e){ return !fs || e.sid === fs; }); if(!r.ev.length) return false; }
+      if(fs && storeIds(d).indexOf(fs) < 0) return false;
+      if(onlyParents && !(d.isParent || d.addedFrom === "parent")) return false;
+      if(fl && leanGroup(d) !== fl) return false;
+      if(ff && (d.flavors || []).indexOf(ff) < 0 && (d.botTaste || []).indexOf(ff) < 0) return false;
+      if(ft && (d.productType || "flower") !== ft) return false;
+      if(fth){ var t = topThc(d, fs); if(t === null || t < fth) return false; }
+      if(q){
+        var hay = [d.name, d.grower, (d.lineage || []).join(" "), (d.flavors || []).join(" "), (d.flavorNotes || []).join(" "), (d.terpenes || []).join(" "), d.leaning].join(" ").toLowerCase();
+        if(q.split(/\s+/).some(function(w){ return hay.indexOf(w) < 0; })) return false;
+      }
+      return true;
+    });
+    var s = $("fSort").value;
+    function byNm(a, b){ return String(a.d.name || "").localeCompare(String(b.d.name || ""), undefined, { sensitivity:"base" }); }
+    rows.sort(function(a, b){
+      if(s === "price"){ var pa = bestPrice(a.d, fs), pb = bestPrice(b.d, fs); if(pa && pb) return pa.key - pb.key || byNm(a, b); if(pa || pb) return pa ? -1 : 1; return byNm(a, b); }
+      if(s === "thc"){ var ta = topThc(a.d, fs), tb = topThc(b.d, fs); if(ta !== null && tb !== null) return tb - ta || byNm(a, b); if(ta !== null || tb !== null) return ta !== null ? -1 : 1; return byNm(a, b); }
+      if(view === "new" && s === "name") return b.ev[0].date.localeCompare(a.ev[0].date) || byNm(a, b);
+      if(s === "new") return String(b.d.createdAt || "").localeCompare(String(a.d.createdAt || ""));
+      if(s === "research") return researchScore(b.d) - researchScore(a.d) || byNm(a, b);
+      return byNm(a, b);
+    });
+    return rows;
+  }
+  function cardHtml(r, ctxSid){
+    var d = r.d, bits = [], fs = ctxSid || ($("fStore").value === "__parents" ? "" : $("fStore").value);
+    var fresh = watch[r.id] ? freshFor(r.id) : [];
+    if(fresh.length) bits.push('<span class="chip evt">🔔 Now at ' + esc(fresh.map(function(s){ return stores[s] ? stores[s].name : s; }).join(", ")) + '</span>');
+    if(ctxSid){ var dl0 = dealAt(d, ctxSid); if(dl0) bits.push('<span class="chip deal ' + dl0.kind + '">' + esc(dl0.label) + ' · ' + esc(dl0.text) + '</span>'); }
+    var ev = events(d).filter(function(e){ return !fs || e.sid === fs; })[0];
+    if(ev) bits.push('<span class="chip evt">' + (ev.type === "back" ? "↩ Back at " : "🆕 New at ") + esc(stores[ev.sid].name) + ' · ' + esc(shortDate(ev.date)) + '</span>');
+    if(d.leaning && d.leaning !== "Unknown") bits.push('<span class="chip lean ' + leanClass(d.leaning) + '">' + esc(d.leaning) + (typeof d.indicaPct === "number" ? " · " + d.indicaPct + "% I" : "") + '</span>');
+    (d.flavors || []).slice(0, 3).forEach(function(f){ if(FLAVORS[f]) bits.push('<span class="chip">' + FLAVORS[f] + '</span>'); });
+    if(d.botConfidence === "guess") bits.push('<span class="chip guess">Best guess</span>');
+    else if(d.botConfidence === "conflicting") bits.push('<span class="chip guess">Sources disagree</span>');
+    var bp = bestPrice(d, fs), th = topThc(d, fs), pl = [];
+    if(bp) pl.push((fs || storeIds(d).length < 2 ? "" : "from ") + priceTxt(bp));
+    if(th !== null) pl.push((fs || storeIds(d).length < 2 ? "" : "up to ") + th + "% THC");
+    var st = storeIds(d).map(function(id){ return esc(stores[id].name); });
+    var sub = [d.grower ? esc(d.grower) : "", TYPES[d.productType] && d.productType !== "flower" ? TYPES[d.productType] : "", d.lineage && d.lineage.length ? esc(d.lineage.join(" × ")) : ""].filter(Boolean).join(" · ");
+    return '<button class="card" data-id="' + esc(r.id) + '"><div class="cardtop"><h3>' + esc(d.name) + '</h3>' + (watch[r.id] ? '<span title="Saved">⭐</span>' : '') + '</div>' +
+      (sub ? '<div class="muted">' + sub + '</div>' : '') +
+      (bits.length ? '<div class="row">' + bits.join("") + '</div>' : '') +
+      (pl.length ? '<div class="price">' + esc(pl.join(" · ")) + '</div>' : '') +
+      (ctxSid ? '' : '<div class="muted">' + (st.length ? "🏪 " + st.join(", ") : (Array.isArray(d.parentOf) && d.parentOf.length ? "🧬 Parent of " + esc(d.parentOf.slice(0, 3).join(", ")) + (d.parentOf.length > 3 ? "…" : "") + " · not on a menu nearby" : "Not on a store menu right now")) + '</div>') + '</button>';
+  }
+  function renderStoreCards(){
+    var c = storeCounts(), ids = Object.keys(stores).sort(function(a, b){ return (isPartner(stores[b]) ? 1 : 0) - (isPartner(stores[a]) ? 1 : 0) || (c[b] || 0) - (c[a] || 0) || String(stores[a].name).localeCompare(String(stores[b].name)); });
+    $("count").textContent = ids.length + " stores in New Buffalo";
+    $("list").innerHTML = ids.length ? ids.map(function(id){
+      var s = stores[id];
+      return '<button class="card storecard' + (isPartner(s) ? ' partner' : '') + '" data-store="' + esc(id) + '"><h3>' + esc(s.name) + (isPartner(s) ? ' ' + pbadge() : '') + '</h3>' + offerHtml(s) + (s.address ? '<div class="muted">' + esc(s.address) + '</div>' : '') +
+        '<div class="muted">' + (c[id] || 0) + ' strain' + ((c[id] || 0) === 1 ? '' : 's') + ' · ' + esc(storeStatus(s)) + '</div></button>';
+    }).join("") : '<div class="empty">No stores yet.</div>';
+  }
+  function render(){
+    updateBadge();
+    if(MODE === "store" && storeMe) renderStoreBar();
+    $("filters").hidden = view === "stores";
+    if(view === "stores"){ renderStoreCards(); $("btnMore").hidden = true; $("btnClear").hidden = true; }
+    else if(view === "deals"){ renderDeals(); $("btnMore").hidden = true; $("btnClear").hidden = !($("q").value || $("fStore").value || $("fLean").value || $("fFlavor").value || $("fType").value || $("fThc").value); }
+    else {
+      var rows = filtered(), total = Object.keys(strains).length;
+      if(view === "new") $("count").textContent = rows.length + " new or back on a menu in the last 2 weeks";
+      else if(view === "saved") $("count").textContent = rows.length + " saved strain" + (rows.length === 1 ? "" : "s") + " · only you see these";
+      else $("count").textContent = rows.length === total ? total + " strains" : rows.length + " of " + total + " strains";
+      $("btnClear").hidden = !($("q").value || $("fStore").value || $("fLean").value || $("fFlavor").value || $("fType").value || $("fThc").value);
+      var emptyMsg = view === "saved" ? "Nothing saved yet. Open a strain and tap ☆ Save to follow it." : view === "new" ? "Nothing new on the menus yet. New drops show here once a store's menu has been read twice." : "No strains match.";
+      $("list").innerHTML = rows.length ? rows.slice(0, shown).map(function(r){ return cardHtml(r); }).join("") : '<div class="empty">' + emptyMsg + '</div>';
+      $("btnMore").hidden = rows.length <= shown;
+    }
+    if(openId && strains[openId] && !$("ovDetail").hidden) renderDetail(openId);
+    if(listCtx && !$("ovList").hidden) renderList();
+    if(cmpA && cmpB && !$("ovCompare").hidden) renderCompare();
+    if(!$("ovMatch").hidden && $("mBody")) renderMatchBody();
+    if(!$("ovMerge").hidden && !mergeManual) renderMerge();
+  }
+  function resetAndRender(){ shown = PAGE; render(); }
+  ["q","fStore","fLean","fFlavor","fType","fThc","fSort"].forEach(function(id){ $(id).addEventListener(id === "q" ? "input" : "change", resetAndRender); });
+  $("btnMore").addEventListener("click", function(){ shown += PAGE; render(); });
+  $("btnClear").addEventListener("click", function(){ ["q","fStore","fLean","fFlavor","fType","fThc"].forEach(function(id){ $(id).value = ""; }); resetAndRender(); });
+  $("list").addEventListener("click", function(e){
+    var sd = e.target.closest("[data-store-deals]");
+    if(sd){ openList({ type:"store", id:sd.getAttribute("data-store-deals"), sort:"deals", shown:60 }); return; }
+    var c = e.target.closest(".card"); if(!c) return;
+    if(c.getAttribute("data-store")) openList({ type:"store", id:c.getAttribute("data-store"), sort:"price", shown:60 });
+    else openDetail(c.getAttribute("data-id"));
+  });
+  $("tabs").addEventListener("click", function(e){
+    var b = e.target.closest("[data-view]"); if(!b) return;
+    view = b.getAttribute("data-view");
+    Array.prototype.forEach.call($("tabs").children, function(x){ x.classList.toggle("on", x === b); x.setAttribute("aria-selected", x === b ? "true" : "false"); });
+    savedPending = null;
+    if(view === "saved") ackSaved();
+    window.scrollTo(0, 0); resetAndRender();
+  });
+  Object.keys(FLAVORS).forEach(function(k){ var o = document.createElement("option"); o.value = k; o.textContent = FLAVORS[k]; $("fFlavor").appendChild(o); });
+
+  // ---------- store and grower pages ----------
+  function openList(ctx){ listCtx = ctx; $("ovDetail").hidden = true; openId = null; $("ovList").hidden = false; renderList(); $("listSheet").scrollTop = 0; }
+  function https(u){ return typeof u === "string" && /^https:\/\//i.test(u) ? u : ""; }
+  function renderList(){
+    var c = listCtx; if(!c) return;
+    var h = "", rows = [];
+    function sortRows(sid){
+      var s = c.sort;
+      function byNm(a, b){ return String(a.d.name).localeCompare(String(b.d.name), undefined, { sensitivity:"base" }); }
+      rows.sort(function(a, b){
+        if(s === "price"){ var pa = bestPrice(a.d, sid), pb = bestPrice(b.d, sid); if(pa && pb) return pa.key - pb.key || byNm(a, b); if(pa || pb) return pa ? -1 : 1; }
+        if(s === "thc"){ var ta = topThc(a.d, sid), tb = topThc(b.d, sid); if(ta !== null && tb !== null) return tb - ta || byNm(a, b); if(ta !== null || tb !== null) return ta !== null ? -1 : 1; }
+        if(s === "new"){ var ea = events(a.d).filter(function(e){ return !sid || e.sid === sid; })[0], eb = events(b.d).filter(function(e){ return !sid || e.sid === sid; })[0]; if(ea || eb){ if(ea && eb) return eb.date.localeCompare(ea.date) || byNm(a, b); return ea ? -1 : 1; } }
+        if(s === "stores") return storeIds(b.d).length - storeIds(a.d).length || byNm(a, b);
+        if(s === "deals" && sid){ var da = dealAt(a.d, sid), db2 = dealAt(b.d, sid); if(da || db2){ if(da && db2) return db2.score - da.score || byNm(a, b); return da ? -1 : 1; } }
+        return byNm(a, b);
+      });
+    }
+    var sortSel = function(opts){ return '<div class="filters" style="margin-top:12px"><select id="lSort" aria-label="Sort">' + opts.map(function(o){ return '<option value="' + o[0] + '"' + (c.sort === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join("") + '</select></div>'; };
+    if(c.type === "store"){
+      var s = stores[c.id]; if(!s){ $("ovList").hidden = true; listCtx = null; return; }
+      rows = Object.keys(strains).filter(function(k){ return storeIds(strains[k]).indexOf(c.id) >= 0; }).map(function(k){ return { id:k, d:strains[k] }; });
+      sortRows(c.id);
+      var links = [];
+      if(s.address) links.push('<a class="chip" href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(s.name + " " + s.address) + '" target="_blank" rel="noopener">📍 Directions ↗</a>');
+      if(https(s.website)) links.push('<a class="chip" href="' + esc(s.website) + '" target="_blank" rel="noopener">Website ↗</a>');
+      var mu = https(s.menuUrl) || https(s.jcUrl ? s.jcUrl + "/menu?category=Flower" : "");
+      if(mu) links.push('<a class="chip" href="' + esc(mu) + '" target="_blank" rel="noopener">Online menu ↗</a>');
+      var nDeals = rows.filter(function(r){ return dealAt(r.d, c.id); }).length;
+      var priced = rows.filter(function(r){ return bestPrice(r.d, c.id); }).length, fresh = rows.filter(function(r){ return events(r.d).some(function(e){ return e.sid === c.id; }); }).length;
+      h = '<div class="sheet-head"><div><h2 id="lTitle">' + esc(s.name) + '</h2><div class="muted">' + esc(s.address || "") + '</div></div><button class="iconbtn" data-close aria-label="Close">✕</button></div>' +
+        (links.length ? '<div class="row">' + links.join("") + '</div>' : '') +
+        '<div class="stat" style="margin-top:12px"><div><b>' + rows.length + '</b><span>strains on the menu</span></div><div><b>' + fresh + '</b><span>new or back (2 weeks)</span></div><div><b>' + nDeals + '</b><span>deals</span></div><div><b>' + priced + '</b><span>with a price</span></div></div>' +
+        '<div class="muted">' + esc(storeStatus(s)) + '</div>' +
+        sortSel([["deals","Deals first"],["price","Cheapest"],["thc","Highest THC"],["new","New first"],["name","A–Z"]]);
+    } else {
+      var g = lc(c.id);
+      rows = Object.keys(strains).filter(function(k){ return lc(strains[k].grower) === g; }).map(function(k){ return { id:k, d:strains[k] }; });
+      sortRows("");
+      var on = rows.filter(function(r){ return storeIds(r.d).length; }).length;
+      h = '<div class="sheet-head"><div><h2 id="lTitle">' + esc(c.id) + '</h2><div class="muted">Grower · ' + rows.length + ' strain' + (rows.length === 1 ? '' : 's') + ', ' + on + ' on a menu now</div></div><button class="iconbtn" data-close aria-label="Close">✕</button></div>' +
+        '<div class="row"><a class="chip" href="https://www.google.com/search?q=' + encodeURIComponent(c.id) + '+cannabis+Michigan" target="_blank" rel="noopener">Look up ' + esc(c.id) + ' ↗</a></div>' +
+        sortSel([["stores","Most stores"],["price","Cheapest"],["thc","Highest THC"],["name","A–Z"]]);
+    }
+    h += '<div class="list" style="grid-template-columns:1fr">' + (rows.length ? rows.slice(0, c.shown).map(function(r){ return cardHtml(r, c.type === "store" ? c.id : ""); }).join("") : '<div class="empty">Nothing here yet.</div>') + '</div>' +
+      (rows.length > c.shown ? '<button class="btn more" data-list-more>Show more</button>' : '');
+    $("listSheet").innerHTML = h;
+  }
+  $("listSheet").addEventListener("change", function(e){ if(e.target.id === "lSort" && listCtx){ listCtx.sort = e.target.value; listCtx.shown = 60; renderList(); } });
+  $("listSheet").addEventListener("click", function(e){
+    if(e.target.closest("[data-list-more]")){ listCtx.shown += 60; renderList(); return; }
+    var c = e.target.closest(".card"); if(c && c.getAttribute("data-id")) openDetail(c.getAttribute("data-id"));
+  });
+
+  // ---------- strain picker (used by compare and merge) ----------
+  function pickResults(q, exclude, suggest){
+    var words = lc(q).trim().split(/\s+/).filter(Boolean), out;
+    if(!words.length){ out = (suggest || []).filter(function(k){ return strains[k] && k !== exclude; }); }
+    else {
+      out = Object.keys(strains).filter(function(k){
+        if(k === exclude) return false;
+        var d = strains[k], hay = lc([d.name, d.grower, (d.aka || []).join(" ")].join(" "));
+        return words.every(function(w){ return hay.indexOf(w) >= 0; });
+      }).sort(function(a, b){
+        var sa = storeIds(strains[a]).length ? 0 : 1, sb = storeIds(strains[b]).length ? 0 : 1;
+        return sa - sb || String(strains[a].name).localeCompare(String(strains[b].name), undefined, { sensitivity:"base" });
+      });
+    }
+    return out.slice(0, 25);
+  }
+  function pickRowHtml(k, attr){
+    var d = strains[k], n = storeIds(d).length;
+    return '<button class="pickrow" ' + attr + '="' + esc(k) + '"><b>' + esc(d.name) + '</b><span class="muted">' +
+      [d.grower ? esc(d.grower) : "", n ? n + " store" + (n === 1 ? "" : "s") : ((d.isParent || d.addedFrom === "parent") ? "parent strain" : "not on a menu"), d.botResearch ? "researched" : "no research yet"].filter(Boolean).join(" · ") + '</span></button>';
+  }
+
+  // ---------- compare two strains ----------
+  var cmpA = null, cmpB = null;
+  function openCompare(a, b){ cmpA = a; cmpB = b || null; $("ovDetail").hidden = true; openId = null; $("ovCompare").hidden = false; renderCompare(); $("cmpSheet").scrollTop = 0; }
+  function renderCompare(){
+    var A = strains[cmpA]; if(!A){ $("ovCompare").hidden = true; return; }
+    var B = cmpB ? strains[cmpB] : null;
+    var h = '<div class="sheet-head"><div><h2 id="cmpTitle">Compare</h2><div class="muted">' + (B ? 'Shared parents, terpenes and flavors are highlighted.' : 'Pick a strain to compare with ' + esc(A.name) + '.') + '</div></div><button class="iconbtn" data-close aria-label="Close">✕</button></div>';
+    if(!B){
+      h += '<div class="search" style="margin-top:4px"><input id="cmpQ" type="search" placeholder="Search strains…" autocomplete="off" aria-label="Search strains to compare"></div><div id="cmpPick" class="picklist"></div>';
+      $("cmpSheet").innerHTML = h; renderCmpPick(""); setTimeout(function(){ var i = $("cmpQ"); if(i) i.focus(); }, 60); return;
+    }
+    function set(list){ return (list || []).map(lc); }
+    var pa = set(A.lineage).map(normName), pb = set(B.lineage).map(normName), ta = set(A.terpenes), tb = set(B.terpenes);
+    var fa = (A.flavors || []).concat(A.botTaste || []), fb = (B.flavors || []).concat(B.botTaste || []);
+    function chips(list, other, norm, label){
+      list = list || []; if(!list.length) return '<span class="muted">Not found yet</span>';
+      return '<div class="row">' + list.map(function(x){ var key = norm ? norm(x) : x, sh = other.indexOf(key) >= 0; return '<span class="chip' + (sh ? ' shared' : '') + '">' + esc(label ? label(x) : x) + '</span>'; }).join("") + '</div>';
+    }
+    function leanTxt(d){ return d.leaning && d.leaning !== "Unknown" ? '<span class="chip lean ' + leanClass(d.leaning) + '">' + esc(d.leaning) + '</span>' + (typeof d.indicaPct === "number" ? '<div class="muted" style="margin-top:4px">' + d.indicaPct + '% indica</div>' : '') : '<span class="muted">Not found yet</span>'; }
+    function priceTxtFor(d){ var bp = bestPrice(d); return bp ? '<span class="price">' + esc(priceTxt(bp)) + '</span><div class="muted">at ' + esc(stores[bp.sid].name) + '</div>' : '<span class="muted">No price yet</span>'; }
+    function thcTxt(d){ var t = topThc(d); return t !== null ? '<span class="price">' + t + '%</span>' : '<span class="muted">—</span>'; }
+    function storesTxt(d){ var st = storeIds(d); return st.length ? st.length + ' store' + (st.length === 1 ? '' : 's') + '<div class="muted">' + esc(st.slice(0, 4).map(function(s){ return stores[s].name; }).join(", ")) + (st.length > 4 ? '…' : '') + '</div>' : '<span class="muted">None right now</span>'; }
+    function conf(d){ return d.botResearch === "found" ? (d.botConfidence === "guess" ? "Best guess" : d.botConfidence === "conflicting" ? "Sources disagree" : "Confirmed by sources") : d.botResearch === "notfound" ? "Little found" : "Waiting for research"; }
+    var rows = [
+      ["Grower", esc(A.grower || "—"), esc(B.grower || "—")],
+      ["Lean", leanTxt(A), leanTxt(B)],
+      ["Parents", chips(A.lineage, pb, normName), chips(B.lineage, pa, normName)],
+      ["Terpenes", chips(A.terpenes, tb, lc), chips(B.terpenes, ta, lc)],
+      ["Aroma & taste", chips(fa.filter(function(x, i){ return FLAVORS[x] && fa.indexOf(x) === i; }), fb, null, function(x){ return FLAVORS[x]; }), chips(fb.filter(function(x, i){ return FLAVORS[x] && fb.indexOf(x) === i; }), fa, null, function(x){ return FLAVORS[x]; })],
+      ["Cheapest", priceTxtFor(A), priceTxtFor(B)],
+      ["Top THC", thcTxt(A), thcTxt(B)],
+      ["On menus", storesTxt(A), storesTxt(B)],
+      ["Research", esc(conf(A)), esc(conf(B))]
+    ];
+    var both = storeIds(A).filter(function(s){ return storeIds(B).indexOf(s) >= 0; });
+    var related = pa.indexOf(normName(B.name)) >= 0 ? B.name + " is a parent of " + A.name + "." : pb.indexOf(normName(A.name)) >= 0 ? A.name + " is a parent of " + B.name + "." : "";
+    h += '<div class="cmp"><div class="cmphead"><button class="linkbtn" data-open="' + esc(cmpA) + '">' + esc(A.name) + '</button><button class="muted linkbtn" data-cmp-change="a">Change</button></div>' +
+      '<div class="cmphead"><button class="linkbtn" data-open="' + esc(cmpB) + '">' + esc(B.name) + '</button><button class="muted linkbtn" data-cmp-change="b">Change</button></div>' +
+      rows.map(function(r){ return '<div class="cmplbl">' + r[0] + '</div><div class="cmpcell">' + r[1] + '</div><div class="cmpcell">' + r[2] + '</div>'; }).join("") + '</div>';
+    if(related || both.length) h += '<div class="sec">' + (related ? '<div>🧬 ' + esc(related) + '</div>' : '') + (both.length ? '<div style="margin-top:4px">🏪 Both at ' + esc(both.map(function(s){ return stores[s].name; }).join(", ")) + '</div>' : '') + '</div>';
+    $("cmpSheet").innerHTML = h;
+  }
+  function renderCmpPick(q){
+    var sug = similar(cmpA).map(function(x){ return x.id; });
+    var ks = pickResults(q, cmpA, sug);
+    $("cmpPick").innerHTML = (!q && ks.length ? '<div class="muted" style="margin:4px 0 6px">Similar strains</div>' : '') +
+      (ks.length ? ks.map(function(k){ return pickRowHtml(k, "data-cmp-pick"); }).join("") : '<div class="muted">' + (q ? 'No strains match.' : 'Type a strain name.') + '</div>');
+  }
+  $("cmpSheet").addEventListener("input", function(e){ if(e.target.id === "cmpQ") renderCmpPick(e.target.value); });
+  $("cmpSheet").addEventListener("click", function(e){
+    var t;
+    if((t = e.target.closest("[data-cmp-pick]"))){ cmpB = t.getAttribute("data-cmp-pick"); renderCompare(); return; }
+    if((t = e.target.closest("[data-cmp-change]"))){ if(t.getAttribute("data-cmp-change") === "a"){ cmpA = cmpB; } cmpB = null; renderCompare(); return; }
+    if((t = e.target.closest("[data-open]"))){ var k = t.getAttribute("data-open"); if(strains[k]) openDetail(k); }
+  });
+
+  // ---------- merge duplicates (admin) ----------
+  var mergeIgnore = {}, mergeKeep = {}, mergeManual = null;
+  function dupKey(d){
+    var n = lc(d.name), g = lc(d.grower).trim();
+    if(g && n.indexOf(g + " ") === 0 && n.length > g.length + 2) n = n.slice(g.length + 1);
+    n = n.replace(/\bsherbert\b|\bsherb\b/g, "sherbet").replace(/&/g, " and ").replace(/\b(deli|smalls|small buds|buds|shake|popcorn|flower)\b/g, " ");
+    return normName(n);
+  }
+  function dupGroups(){
+    var g = {};
+    Object.keys(strains).forEach(function(k){ var key = dupKey(strains[k]); if(key) (g[key] = g[key] || []).push(k); });
+    return Object.keys(g).filter(function(key){ return g[key].length > 1 && !mergeIgnore[key]; })
+      .map(function(key){ return { key:key, ids:g[key] }; })
+      .sort(function(a, b){ return b.ids.length - a.ids.length || String(strains[a.ids[0]].name).localeCompare(String(strains[b.ids[0]].name)); });
+  }
+  function defaultKeeper(ids){
+    return ids.slice().sort(function(a, b){
+      var A = strains[a], B = strains[b];
+      return storeIds(B).length - storeIds(A).length || (B.botResearch === "found") - (A.botResearch === "found") || String(A.createdAt || "z").localeCompare(String(B.createdAt || "z"));
+    })[0];
+  }
+  function blank(v){ return v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length); }
+  var RESEARCH = ["leaning","indicaPct","lineage","flavors","flavorNotes","botTaste","botTasteNotes","botTasteSame","botAromaFrom","botTasteFrom","terpenes","botResearch","botResearchAt","botConfidence","deepAt","researchNotes","researchLinks"];
+  function mergedDoc(keepId, dropId){
+    var a = strains[keepId], b = strains[dropId], m = JSON.parse(JSON.stringify(a)), now = new Date().toISOString();
+    function uni(x, y){ var o = Array.isArray(x) ? x.slice() : []; (Array.isArray(y) ? y : []).forEach(function(v){ if(o.indexOf(v) < 0) o.push(v); }); return o; }
+    function obj(x){ return x && typeof x === "object" && !Array.isArray(x) ? x : {}; }
+    m.slug = keepId;
+    m.stores = uni(a.stores, b.stores);
+    var seen = Object.assign({}, obj(b.seen)); Object.keys(obj(a.seen)).forEach(function(s){ if(!seen[s] || String(a.seen[s]) > String(seen[s])) seen[s] = a.seen[s]; }); m.seen = seen;
+    var menu = {}; uni(Object.keys(obj(a.menu)), Object.keys(obj(b.menu))).forEach(function(s){ var ma = obj(a.menu)[s], mb = obj(b.menu)[s]; menu[s] = !ma ? mb : !mb ? ma : (String(obj(b.seen)[s] || "") > String(obj(a.seen)[s] || "") ? mb : ma); }); m.menu = menu;
+    var fs = Object.assign({}, obj(b.firstSeen)); Object.keys(obj(a.firstSeen)).forEach(function(s){ if(!fs[s] || String(a.firstSeen[s]) < String(fs[s])) fs[s] = a.firstSeen[s]; }); m.firstSeen = fs;
+    var gone = Object.assign({}, obj(b.gone), obj(a.gone)); m.stores.forEach(function(s){ delete gone[s]; }); m.gone = gone;
+    var back = Object.assign({}, obj(b.back), obj(a.back)); Object.keys(back).forEach(function(s){ if(m.stores.indexOf(s) < 0) delete back[s]; }); m.back = back;
+    if(!a.botResearch && b.botResearch) RESEARCH.forEach(function(f){ if(b[f] !== undefined) m[f] = b[f]; });
+    else RESEARCH.forEach(function(f){ if(blank(m[f]) && !blank(b[f])) m[f] = b[f]; });
+    m.aka = uni(uni(a.aka, b.aka), [b.name]).filter(function(n){ return normName(n) !== normName(a.name); });
+    m.parentOf = uni(a.parentOf, b.parentOf);
+    if(b.isParent) m.isParent = true;
+    if(!blank(b.createdAt) && (blank(a.createdAt) || String(b.createdAt) < String(a.createdAt))) m.createdAt = b.createdAt;
+    if(blank(m.grower) && !blank(b.grower)) m.grower = b.grower;
+    m.mergedFrom = uni(a.mergedFrom, [dropId]);
+    m.mergedAt = now;
+    var drop = Object.assign(JSON.parse(JSON.stringify(b)), { slug:dropId, removed:true, mergedInto:keepId, removedAt:now });
+    return { keep:m, drop:drop };
+  }
+  function doMerge(keepId, dropIds){
+    if(!adminView() || !strains[keepId]) return Promise.reject();
+    return dropIds.filter(function(k){ return strains[k] && k !== keepId; }).reduce(function(pr, dropId){
+      return pr.then(function(){ var r = mergedDoc(keepId, dropId); strains[keepId] = r.keep;
+        return db.doc("strains/" + keepId).set(r.keep).then(function(){ return db.doc("strains/" + dropId).set(r.drop); }); });
+    }, Promise.resolve());
+  }
+  function openMerge(manualKeep){ mergeManual = manualKeep || null; $("ovAdmin").hidden = true; $("ovDetail").hidden = true; openId = null; $("ovMerge").hidden = false; renderMerge(); $("mergeSheet").scrollTop = 0; }
+  function memberHtml(k, keep, key){
+    var d = strains[k], n = storeIds(d).length, on = k === keep;
+    return '<div class="mrow' + (on ? ' keep' : '') + '"><button class="sname" data-open-m="' + esc(k) + '"><b>' + esc(d.name) + '</b><span class="muted">' + [d.grower ? esc(d.grower) : "no grower", n + " store" + (n === 1 ? "" : "s"), d.botResearch ? "researched" : "no research", esc(k)].join(" · ") + '</span></button>' +
+      (on ? '<span class="chip evt">Keep</span>' : '<button class="btn" data-keep="' + esc(k) + '" data-key="' + esc(key) + '">Keep this</button>') + '</div>';
+  }
+  function renderMerge(){
+    var h = '<div class="sheet-head"><div><h2 id="mergeTitle">Merge duplicates</h2><div class="muted">The kept strain gets the other\'s stores, prices, menu dates and any research it was missing. The other name is kept as an "also known as" so the bots and family links still find it.</div></div><button class="iconbtn" data-close aria-label="Close">✕</button></div>';
+    if(mergeManual && strains[mergeManual]){
+      h += '<div class="sec"><h4>Merge into ' + esc(strains[mergeManual].name) + '</h4><div class="muted" style="margin-bottom:6px">Pick the duplicate to fold into it.</div><div class="search"><input id="mergeQ" type="search" placeholder="Search strains…" autocomplete="off" aria-label="Search for the duplicate"></div><div id="mergePick" class="picklist"></div></div>';
+      $("mergeSheet").innerHTML = h + '<div class="sec"><button class="linkbtn" data-merge-suggest>See suggested duplicates instead</button></div>';
+      renderMergePick(""); return;
+    }
+    var groups = dupGroups();
+    h += '<div class="muted" style="margin:6px 0 10px">' + (groups.length ? groups.length + ' possible duplicate group' + (groups.length === 1 ? '' : 's') + ', matched by name (ignoring the grower\'s name, "deli", "smalls" and spelling like Sherb/Sherbert). Check the growers before merging: the same name from two growers can be two different cuts.' : 'No likely duplicates right now. To merge two strains by hand, open the one to keep and use Merge in its Admin box.') + '</div>';
+    h += groups.slice(0, 60).map(function(g){
+      var keep = mergeKeep[g.key] && g.ids.indexOf(mergeKeep[g.key]) >= 0 ? mergeKeep[g.key] : defaultKeeper(g.ids);
+      return '<div class="mgroup">' + g.ids.map(function(k){ return memberHtml(k, keep, g.key); }).join("") +
+        '<div class="row" style="margin-top:8px"><button class="btn primary" data-merge-go="' + esc(g.key) + '" data-keeper="' + esc(keep) + '">Merge ' + (g.ids.length - 1) + ' into ' + esc(strains[keep].name) + '</button><button class="btn" data-merge-ignore="' + esc(g.key) + '">Not duplicates</button></div></div>';
+    }).join("");
+    $("mergeSheet").innerHTML = h;
+  }
+  function renderMergePick(q){
+    var ks = pickResults(q, mergeManual, dupGroups().filter(function(g){ return g.ids.indexOf(mergeManual) >= 0; }).reduce(function(a, g){ return a.concat(g.ids); }, []));
+    $("mergePick").innerHTML = ks.length ? ks.map(function(k){ return pickRowHtml(k, "data-merge-pick"); }).join("") : '<div class="muted">' + (q ? 'No strains match.' : 'Type the duplicate\'s name.') + '</div>';
+  }
+  $("mergeSheet").addEventListener("input", function(e){ if(e.target.id === "mergeQ") renderMergePick(e.target.value); });
+  $("mergeSheet").addEventListener("click", function(e){
+    var t;
+    if((t = e.target.closest("[data-keep]"))){ mergeKeep[t.getAttribute("data-key")] = t.getAttribute("data-keep"); renderMerge(); return; }
+    if((t = e.target.closest("[data-open-m]"))){ var k0 = t.getAttribute("data-open-m"); if(strains[k0]) openDetail(k0); return; }
+    if(e.target.closest("[data-merge-suggest]")){ mergeManual = null; renderMerge(); return; }
+    if((t = e.target.closest("[data-merge-pick]"))){
+      var drop = t.getAttribute("data-merge-pick"), keepM = mergeManual;
+      if(!confirm('Merge "' + strains[drop].name + '" into "' + strains[keepM].name + '"? "' + strains[drop].name + '" will be hidden and listed as an also-known-as name.')) return;
+      t.disabled = true;
+      doMerge(keepM, [drop]).then(function(){ toast("Merged into " + strains[keepM].name + "."); mergeManual = null; $("ovMerge").hidden = true; openDetail(keepM); })
+        .catch(function(){ t.disabled = false; toast("Couldn't merge. Try again."); });
+      return;
+    }
+    if((t = e.target.closest("[data-merge-go]"))){
+      var key = t.getAttribute("data-merge-go"), keeper = t.getAttribute("data-keeper"), grp = dupGroups().filter(function(g){ return g.key === key; })[0];
+      if(!grp) return;
+      var drops = grp.ids.filter(function(k){ return k !== keeper; });
+      if(!confirm("Merge " + drops.map(function(k){ return '"' + strains[k].name + '"' + (strains[k].grower ? " (" + strains[k].grower + ")" : ""); }).join(", ") + ' into "' + strains[keeper].name + '"?')) return;
+      t.disabled = true; t.textContent = "Merging…";
+      doMerge(keeper, drops).then(function(){ toast("Merged " + drops.length + " into " + strains[keeper].name + "."); delete mergeKeep[key]; renderMerge(); })
+        .catch(function(){ t.disabled = false; toast("Couldn't merge. Try again."); renderMerge(); });
+      return;
+    }
+    if((t = e.target.closest("[data-merge-ignore]"))){
+      var ik = t.getAttribute("data-merge-ignore"); mergeIgnore[ik] = true; renderMerge();
+      db.doc("settings/mergeIgnore").set({ keys: mergeIgnore }).catch(function(){ toast("Couldn't save that. Try again."); });
+    }
+  });
+
+  // ---------- price match (flower) ----------
+  var matchId = null, myStore = "", storeAllowed = null, storeMe = null;
+  try{ myStore = localStorage.getItem("strainz_mystore") || ""; }catch(e){}
+  function sizeG(sz){
+    var s = lc(sz).replace(/\s+/g, ""), m;
+    if((m = s.match(/^([\d.]+)g$/))) return Number(m[1]);
+    if((m = s.match(/^([\d.]+)oz$/))) return Number(m[1]) * 28;
+    if((m = s.match(/^(\d+)\/(\d+)(oz)?$/))) return 28 * Number(m[1]) / Number(m[2]);
+    if(s === "eighth") return 3.5; if(s === "quarter") return 7; if(s === "half") return 14; if(s === "ounce") return 28;
+    return null;
+  }
+  function perGram(m){ var pg = num(m.perG); if(pg !== null && pg > 0) return pg; var pr = num(m.price), g = sizeG(m.size); return pr !== null && g ? Math.round(pr / g * 100) / 100 : null; }
+  function ladder(d){
+    return storeIds(d).map(function(sid){ var m = menuAt(d, sid); if(!m || num(m.price) === null) return null; return { sid:sid, m:m, price:num(m.price), size:typeof m.size === "string" ? m.size : "", pg:perGram(m) }; })
+      .filter(Boolean).sort(function(a, b){ return (a.pg !== null && b.pg !== null ? a.pg - b.pg : 0) || a.price - b.price; });
+  }
+  // how a competitor row compares with mine: same size → dollars; else → per gram
+  function gap(mine, other){
+    if(mine.size && other.size && lc(mine.size).replace(/\s/g, "") === lc(other.size).replace(/\s/g, "")){ var dd = Math.round((mine.price - other.price) * 100) / 100; return { amt:dd, m:money(Math.abs(dd)), size:mine.size, same:true }; }
+    if(mine.pg !== null && other.pg !== null){ var dg = Math.round((mine.pg - other.pg) * 100) / 100; return { amt:dg, m:money(Math.abs(dg)), same:false }; }
+    return null;
+  }
+  function phr(g, word, tail){ tail = tail || ""; return g.same ? g.m + " " + word + tail + " on the " + g.size : g.m + "/g " + word + tail; }
+  function priced(d){ return ladder(d).length > 0; }
+  function openMatch(id){ matchId = id && strains[id] ? id : null; if(matchId) matchMode = "flower"; $("ovDetail").hidden = true; openId = null; $("ovMatch").hidden = false; renderMatch(); $("matchSheet").scrollTop = 0; }
+  function storeOptions(){ return (storeAllowed ? '' : '<option value="">My store: none</option>') + Object.keys(stores).filter(function(sid){ return !storeAllowed || storeAllowed.indexOf(sid) >= 0; }).sort(function(a, b){ return String(stores[a].name).localeCompare(String(stores[b].name)); }).map(function(sid){ return '<option value="' + esc(sid) + '"' + (sid === myStore ? ' selected' : '') + '>My store: ' + esc(stores[sid].name) + '</option>'; }).join(""); }
+  function readDate(d, sid){ var s = stores[sid] || {}, a = (d.seen || {})[sid]; return a ? shortDate(a) : (s.jcCheckedAt ? niceDate(s.jcCheckedAt) : ""); }
+  // ---------- price match (all products) ----------
+  var matchMode = "flower";
+  try{ if(localStorage.getItem("strainz_matchmode") === "all") matchMode = "all"; }catch(e){}
+  var prodDocs = null, prodSub = false, prodClusters = null, prodBusy = false, prodPick = null, prodCat = "", prodRead = {};
+  var CAT_GROUPS = [["", "All"], ["flower", "Flower"], ["preroll", "Pre-rolls"], ["vape", "Vapes"], ["concentrate", "Concentrates"], ["edible", "Edibles"], ["other", "Other"]];
+  function catGroup(type){
+    if(type === "flower" || type === "moonrock" || type === "plant") return "flower";
+    if(type === "preroll" || type === "infused_preroll") return "preroll";
+    if(type === "cart" || type === "pod" || type === "disposable") return "vape";
+    if(type === "concentrate" || type === "extract") return "concentrate";
+    if(type === "edible" || type === "beverage") return "edible";
+    return "other";
+  }
+  function segHtml(){ return '<div class="seg" role="tablist"><button data-mmode="flower" class="' + (matchMode === "flower" ? "on" : "") + '">Flower</button><button data-mmode="all" class="' + (matchMode === "all" ? "on" : "") + '">All products</button></div>'; }
+  function watchProducts(){
+    if(prodSub || !db) return; prodSub = true;
+    db.collection("products").limit(1000).onSnapshot(function(snap){
+      var m = {}; snap.docs.forEach(function(d){ m[d.id] = d.data() || {}; }); prodDocs = m; prodClusters = null;
+      if(!$("ovMatch").hidden && matchMode === "all") renderProdMatch();
+    }, function(){ prodDocs = prodDocs || {}; });
+  }
+  function buildClusters(){
+    if(prodClusters || prodBusy || !prodDocs || !window.BuffLowMatch) return;
+    prodBusy = true;
+    setTimeout(function(){
+      var items = [];
+      prodRead = {};
+      Object.keys(prodDocs).forEach(function(id){
+        var d = prodDocs[id] || {}, sid = d.store; if(!sid || !stores[sid] || !Array.isArray(d.items)) return;
+        d.items.forEach(function(x){ if(!x || !x.n) return; var pr = num(x.p);
+          items.push({ store:sid, name:String(x.n) + (x.s ? " " + x.s : ""), brand:x.b || "", category:d.cat || x.c || "", price:pr, thc:num(x.t), was:num(x.w), url:typeof x.u === "string" && /^https:\/\//.test(x.u) ? x.u : "", readAt:d.readAt || "" }); });
+      });
+      try{ prodClusters = window.BuffLowMatch.matchAll(items); }catch(e){ prodClusters = []; }
+      prodClusters.forEach(function(c){ c.group = catGroup(c.type); c.search = lc(c.label + " " + c.items.map(function(p){ return p.raw; }).join(" ")); });
+      prodBusy = false;
+      if(!$("ovMatch").hidden && matchMode === "all") renderProdMatch();
+    }, 30);
+  }
+  function itemsOf(c){ return c.items.filter(function(p){ return p.price !== null && p.price !== undefined && !isNaN(p.price); }).sort(function(a, b){ return a.price - b.price; }); }
+  function unitTxt(p){ return p.unit && p.unit.per !== "each" ? money(p.unit.value) + "/" + p.unit.per : ""; }
+  function renderProdMatch(){
+    watchProducts(); buildClusters();
+    var h = '<div class="sheet-head"><div><h2 id="matchTitle">🏷️ Price match</h2><div class="muted">Every product on each store\'s online menu: flower, pre-rolls, vapes, concentrates, edibles. Read every morning.</div></div><button class="iconbtn" data-close aria-label="Close">✕</button></div>' +
+      segHtml() +
+      '<div class="filters" style="margin:4px 0 8px"><select id="mStore" aria-label="My store">' + storeOptions() + '</select></div>' +
+      '<div class="catchips">' + CAT_GROUPS.map(function(g){ return '<button data-pcat="' + g[0] + '" class="' + (prodCat === g[0] ? "on" : "") + '">' + g[1] + '</button>'; }).join("") + '</div>' +
+      '<div class="search"><input id="pQ" type="search" placeholder="Search any product: brand, strain, cart, gummies…" autocomplete="off" aria-label="Search a product to price-match"></div><div id="pPick" class="picklist"></div><div id="pBody"></div>';
+    $("matchSheet").innerHTML = h;
+    renderProdBody();
+  }
+  function prodList(){ return (prodClusters || []).filter(function(c){ return !prodCat || c.group === prodCat; }); }
+  function renderProdPick(q){
+    if(!q){ $("pPick").innerHTML = ""; return; }
+    var words = lc(q).split(/\s+/).filter(Boolean);
+    var hits = prodList().filter(function(c){ return words.every(function(w){ return c.search.indexOf(w) >= 0; }); })
+      .sort(function(a, b){ return b.stores.length - a.stores.length || String(a.label).localeCompare(String(b.label)); }).slice(0, 20);
+    $("pPick").innerHTML = hits.length ? hits.map(function(c){ var L = itemsOf(c);
+      return '<button class="pickrow" data-ppick="' + esc(c.key) + '"><b>' + esc(c.label) + '</b><span class="muted">' + c.stores.length + ' store' + (c.stores.length === 1 ? '' : 's') + (L.length ? ' · ' + esc(money(L[0].price)) + (L.length > 1 && L[L.length - 1].price > L[0].price ? '–' + esc(money(L[L.length - 1].price)) : '') : '') + '</span></button>'; }).join("")
+      : '<div class="muted">No product matches that.</div>';
+  }
+  function renderProdBody(){
+    var h = "";
+    if(!prodDocs || !prodClusters){
+      h = '<div class="sec muted">' + (prodDocs ? 'Lining up products across stores…' : 'Loading every store\'s products…') + '</div>';
+    } else if(!prodClusters || !prodClusters.length){
+      h = '<div class="sec muted">No products read yet. The Product Sweep reads every store\'s full menu each morning, starting at 6 AM; check back after it runs.</div>';
+    } else if(prodPick){
+      var c = prodClusters.filter(function(x){ return x.key === prodPick; })[0];
+      if(!c){ prodPick = null; return renderProdBody(); }
+      var L = itemsOf(c), mine = myStore ? L.filter(function(p){ return p.store === myStore; })[0] : null;
+      h += '<div class="sec"><div class="cardtop"><h3 style="margin:0;font-family:\'Big Shoulders Display\',sans-serif;font-size:24px">' + esc(c.label) + '</h3><button class="linkbtn" data-pclear>Change</button></div>' + (c.fuzzy ? '<div class="muted">Matched by name across stores. Check the store names below before matching a price.</div>' : '');
+      if(myStore && stores[myStore]){
+        if(!mine) h += '<div class="verdict">' + esc(stores[myStore].name) + ' doesn\'t have it on the menu right now.</div>';
+        else {
+          var beat = L.filter(function(p){ return p.store !== myStore && p.price < mine.price; });
+          h += beat.length ? '<div class="verdict over"><b>' + esc(stores[beat[0].store].name) + ' is ' + esc(money(Math.round((mine.price - beat[0].price) * 100) / 100)) + ' cheaper.</b> To match, charge ' + esc(money(beat[0].price)) + '.' + (beat.length > 1 ? ' ' + (beat.length - 1) + ' more store' + (beat.length === 2 ? ' is' : 's are') + ' under you too.' : '') + '</div>'
+            : '<div class="verdict ok"><b>' + (L.length > 1 ? 'You have the lowest price in town.' : 'Only your store has it.') + '</b></div>';
+        }
+      }
+      h += '<div class="ladder">' + L.map(function(p, i){
+        var src = prodSrc(p);
+        return '<div class="lrow' + (p.store === myStore ? ' mine' : '') + '"><div class="lmain"><b>' + esc(stores[p.store] ? stores[p.store].name : p.store) + '</b>' + (i === 0 && L.length > 1 ? ' <span class="chip deal best">Lowest</span>' : '') + (p.store === myStore ? ' <span class="chip">Your store</span>' : '') +
+          '<div class="raw">' + esc(p.raw) + '</div><div class="muted">' + (src.readAt ? 'read ' + esc(niceDate(src.readAt)) : '') + (p.thc ? ' · ' + p.thc + '% THC' : '') + (src.was > p.price ? ' · on sale (was ' + esc(money(src.was)) + ')' : '') + '</div>' +
+          (mine && p.store !== myStore ? '<div class="muted">' + (p.price < mine.price ? '▼ ' + esc(money(Math.round((mine.price - p.price) * 100) / 100)) + ' cheaper than you' : p.price > mine.price ? '▲ ' + esc(money(Math.round((p.price - mine.price) * 100) / 100)) + ' more than you' : 'Same price as you') + '</div>' : '') + '</div>' +
+          '<div class="lprice"><span class="price">' + esc(money(p.price)) + '</span>' + (unitTxt(p) ? '<span class="muted">' + esc(unitTxt(p)) + '</span>' : '') + (src.url ? '<a class="chip" href="' + esc(src.url) + '" target="_blank" rel="noopener">Proof ↗</a>' : '') + '</div></div>';
+      }).join("") + '</div></div>';
+    } else if(myStore && stores[myStore]){
+      var rows = [];
+      prodList().forEach(function(c){
+        if(c.stores.length < 2) return;
+        var L = itemsOf(c), mine = L.filter(function(p){ return p.store === myStore; })[0]; if(!mine) return;
+        var best = L[0]; if(best.store === myStore || best.price >= mine.price) return;
+        rows.push({ c:c, mine:mine, best:best, gap:Math.round((mine.price - best.price) * 100) / 100 });
+      });
+      rows.sort(function(a, b){ return b.gap / b.mine.price - a.gap / a.mine.price; });
+      h += '<div class="sec"><h4>Where competitors beat ' + esc(stores[myStore].name) + ' (' + rows.length + ')</h4>' + (rows.length ? '<div class="muted" style="margin-bottom:6px">Same product, same size, cheaper elsewhere. Biggest gap first.</div>' + rows.slice(0, 100).map(function(x){
+        return '<button class="card dealrow" data-ppick="' + esc(x.c.key) + '"><div class="cardtop"><h3 style="font-size:19px">' + esc(x.c.label) + '</h3><span class="price">' + esc(money(x.mine.price)) + '</span></div><div class="row"><span class="chip deal sale">' + esc(stores[x.best.store].name) + ' ' + esc(money(x.best.price)) + '</span><span class="muted">' + esc(money(x.gap)) + ' under you' + (x.c.fuzzy ? ' · matched by name' : '') + '</span></div></button>';
+      }).join("") : '<div class="muted">Nothing at your store is cheaper somewhere else right now.</div>') + '</div>';
+    } else {
+      var multi = prodList().filter(function(c){ return c.stores.length > 1; }).length;
+      h += '<div class="sec muted">' + (prodClusters.length).toLocaleString() + ' products, ' + multi.toLocaleString() + ' sold at 2+ stores. Pick your store to see where competitors beat your prices, or search any product to compare every store.</div>';
+    }
+    $("pBody").innerHTML = h;
+  }
+  function prodSrc(p){ var s = p.src || {}; return { readAt:s.readAt || "", was:s.was, url:s.url || "" }; }
+  function renderMatch(){
+    if(matchMode === "all"){ renderProdMatch(); return; }
+    var h = '<div class="sheet-head"><div><h2 id="matchTitle">🏷️ Price match</h2><div class="muted">Flower prices from each store\'s online menu, read every morning. Check the "read" date.</div></div><button class="iconbtn" data-close aria-label="Close">✕</button></div>' +
+      segHtml() +
+      '<div class="filters" style="margin:4px 0 8px"><select id="mStore" aria-label="My store">' + storeOptions() + '</select></div>' +
+      '<div class="search"><input id="mQ" type="search" placeholder="Search a strain to price-match…" autocomplete="off" aria-label="Search a strain to price-match"></div><div id="mPick" class="picklist"></div><div id="mBody"></div>';
+    $("matchSheet").innerHTML = h;
+    renderMatchBody();
+  }
+  function renderMatchPick(q){
+    if(!q){ $("mPick").innerHTML = ""; return; }
+    var ks = pickResults(q, null, []).filter(function(k){ return priced(strains[k]); }).slice(0, 12);
+    $("mPick").innerHTML = ks.length ? ks.map(function(k){ return pickRowHtml(k, "data-match-pick"); }).join("") : '<div class="muted">No priced flower matches that name.</div>';
+  }
+  function renderMatchBody(){
+    var h = "";
+    if(matchId && strains[matchId]){
+      var d = strains[matchId], L = ladder(d), mine = myStore ? L.filter(function(r){ return r.sid === myStore; })[0] : null;
+      h += '<div class="sec"><div class="cardtop"><h3 style="margin:0;font-family:\'Big Shoulders Display\',sans-serif;font-size:26px">' + esc(d.name) + '</h3><button class="linkbtn" data-match-clear>Change</button></div><div class="muted">' + esc([d.grower, TYPES[d.productType || "flower"]].filter(Boolean).join(" · ")) + '</div>';
+      if(myStore && stores[myStore]){
+        if(!mine) h += '<div class="verdict">' + esc(stores[myStore].name) + ' doesn\'t have it on the menu right now.</div>';
+        else {
+          var others = L.filter(function(r){ return r.sid !== myStore; }), beat = others.map(function(r){ return { r:r, g:gap(mine, r) }; }).filter(function(x){ return x.g && x.g.amt > 0; }).sort(function(a, b){ return b.g.amt - a.g.amt; });
+          h += beat.length ? '<div class="verdict over"><b>' + esc(stores[beat[0].r.sid].name) + ' is ' + esc(phr(beat[0].g, "cheaper")) + '.</b> To match, ' + (beat[0].g.same ? 'charge ' + esc(money(beat[0].r.price)) + ' for the ' + esc(mine.size) : 'get to ' + esc(money(beat[0].r.pg)) + '/g') + '.' + (beat.length > 1 ? ' ' + (beat.length - 1) + ' more store' + (beat.length > 2 ? 's are' : ' is') + ' cheaper too.' : '') + '</div>'
+            : '<div class="verdict ok"><b>' + (others.length ? 'You have the lowest price in town.' : 'Only your store has it.') + '</b></div>';
+        }
+      }
+      h += '<div class="ladder">' + L.map(function(r, i){
+        var lk = strainLinkAt(d, r.sid), g = mine && r.sid !== myStore ? gap(mine, r) : null;
+        return '<div class="lrow' + (r.sid === myStore ? ' mine' : '') + '"><div class="lmain"><b>' + esc(stores[r.sid].name) + '</b>' + (i === 0 && L.length > 1 ? ' <span class="chip deal best">Lowest</span>' : '') + (r.sid === myStore ? ' <span class="chip">Your store</span>' : '') +
+          '<div class="muted">read ' + esc(readDate(d, r.sid)) + (num(r.m.thc) ? ' · ' + num(r.m.thc) + '% THC' : '') + (num(r.m.was) > r.price ? ' · on sale (was ' + esc(money(num(r.m.was))) + ')' : '') + '</div>' +
+          (g ? '<div class="muted">' + (g.amt > 0 ? '▼ ' + esc(phr(g, "cheaper", " than you")) : g.amt < 0 ? '▲ ' + esc(phr(g, "more", " than you")) : 'Same price as you') + '</div>' : '') + '</div>' +
+          '<div class="lprice"><span class="price">' + esc(money(r.price) + (r.size ? " / " + r.size : "")) + '</span>' + (r.pg !== null ? '<span class="muted">' + esc(money(r.pg)) + '/g</span>' : '') + (lk ? '<a class="chip" href="' + esc(lk.url) + '" target="_blank" rel="noopener">' + (lk.exact ? 'Proof ↗' : 'Menu ↗') + '</a>' : '') + '</div></div>';
+      }).join("") + '</div><div class="row" style="margin-top:8px"><button class="btn" data-open-match="' + esc(matchId) + '">Open strain page</button></div></div>';
+    } else if(myStore && stores[myStore]){
+      // exposure report: everything at my store that a competitor sells cheaper
+      var rows = [];
+      Object.keys(strains).forEach(function(k){
+        var d = strains[k]; if(storeIds(d).indexOf(myStore) < 0) return;
+        var L = ladder(d), mine = L.filter(function(r){ return r.sid === myStore; })[0]; if(!mine) return;
+        var best = null;
+        L.forEach(function(r){ if(r.sid === myStore) return; var g = gap(mine, r); if(g && g.amt > 0 && (!best || (g.same && !best.g.same) || (g.same === best.g.same && g.amt > best.g.amt))) best = { r:r, g:g }; });
+        if(best) rows.push({ id:k, d:d, mine:mine, best:best });
+      });
+      rows.sort(function(a, b){ return (b.best.g.amt / (b.best.g.same ? b.mine.price : b.mine.pg)) - (a.best.g.amt / (a.best.g.same ? a.mine.price : a.mine.pg)); });
+      h += '<div class="sec"><h4>Where competitors beat ' + esc(stores[myStore].name) + ' (' + rows.length + ')</h4>' + (rows.length ? '<div class="muted" style="margin-bottom:6px">Same product, cheaper elsewhere. Biggest gap first.</div>' + rows.slice(0, 80).map(function(x){
+        return '<button class="card dealrow" data-match-pick="' + esc(x.id) + '"><div class="cardtop"><h3>' + esc(x.d.name) + '</h3><span class="price">' + esc(money(x.mine.price) + (x.mine.size ? " / " + x.mine.size : "")) + '</span></div><div class="row"><span class="chip deal sale">' + esc(stores[x.best.r.sid].name) + ' ' + esc(money(x.best.r.price) + (x.best.r.size ? " / " + x.best.r.size : "")) + '</span><span class="muted">' + esc(phr(x.best.g, "cheaper")) + '</span></div></button>';
+      }).join("") : '<div class="muted">Nothing at your store is cheaper somewhere else right now.</div>') + '</div>';
+    } else h += '<div class="sec muted">Pick your store to see where competitors beat your prices, or search a strain to compare every store.</div>';
+    $("mBody").innerHTML = h;
+  }
+  $("matchSheet").addEventListener("change", function(e){ if(e.target.id === "mStore"){ myStore = e.target.value; if(!storeAllowed) try{ localStorage.setItem("strainz_mystore", myStore); }catch(x){} if(matchMode === "all") renderProdBody(); else renderMatchBody(); } });
+  $("matchSheet").addEventListener("input", function(e){ if(e.target.id === "mQ") renderMatchPick(e.target.value.trim()); if(e.target.id === "pQ") renderProdPick(e.target.value.trim()); });
+  $("matchSheet").addEventListener("click", function(e){
+    var t;
+    if((t = e.target.closest("[data-mmode]"))){ matchMode = t.getAttribute("data-mmode"); try{ localStorage.setItem("strainz_matchmode", matchMode); }catch(x){} renderMatch(); return; }
+    if((t = e.target.closest("[data-pcat]"))){ prodCat = t.getAttribute("data-pcat"); prodPick = null; renderProdMatch(); return; }
+    if((t = e.target.closest("[data-ppick]"))){ prodPick = t.getAttribute("data-ppick"); var pq = $("pQ"); if(pq) pq.value = ""; $("pPick").innerHTML = ""; renderProdBody(); $("matchSheet").scrollTop = 0; return; }
+    if(e.target.closest("[data-pclear]")){ prodPick = null; renderProdBody(); return; }
+    if((t = e.target.closest("[data-match-pick]"))){ matchId = t.getAttribute("data-match-pick"); $("mQ").value = ""; $("mPick").innerHTML = ""; renderMatchBody(); $("matchSheet").scrollTop = 0; return; }
+    if(e.target.closest("[data-match-clear]")){ matchId = null; renderMatchBody(); $("mQ").focus(); return; }
+    if((t = e.target.closest("[data-open-match]"))){ openDetail(t.getAttribute("data-open-match")); }
+  });
+
+  // ---------- detail ----------
+  function openDetail(id){ openId = id; renderDetail(id); $("ovDetail").hidden = false; $("detail").scrollTop = 0; }
+  function strainChip(k, extra){ var e = strains[k], n = storeIds(e).length; return '<button class="chip link" data-open="' + esc(k) + '">' + esc(e.name) + (extra || (n ? ' <span class="muted">· ' + n + ' store' + (n === 1 ? '' : 's') + '</span>' : '')) + '</button>'; }
+  function strainLinkAt(d, sid){
+    var m = menuAt(d, sid), s = stores[sid] || {};
+    var u = m && https(m.url);
+    if(u) return { url:u, exact:true };
+    u = https(s.jcUrl ? s.jcUrl + "/menu?category=Flower" : "") || https(s.menuUrl) || https(s.website);
+    return u ? { url:u, exact:false } : null;
+  }
+  function renderDetail(id){
+    var d = strains[id]; if(!d) return;
+    var h = '<div class="sheet-head"><div><h2 id="dName">' + esc(d.name) + '</h2><div class="muted">' +
+      [d.grower ? '<button class="linkbtn" data-grower="' + esc(d.grower) + '">' + esc(d.grower) + '</button>' : "", TYPES[d.productType || "flower"], (d.isParent || d.addedFrom === "parent") ? "🧬 Parent strain" : ""].filter(Boolean).join(" · ") + '</div></div>' +
+      '<div class="row" style="flex-wrap:nowrap"><button class="star' + (watch[id] ? ' on' : '') + '" data-watch="' + esc(id) + '">' + (watch[id] ? '⭐ Saved' : '☆ Save') + '</button><button class="iconbtn" data-close aria-label="Close">✕</button></div></div>';
+    if(d.botConfidence === "guess") h += '<div class="chip guess">Best guess: matched by name, not confirmed for this grower\'s cut</div>';
+    else if(d.botConfidence === "conflicting") h += '<div class="chip guess">Sources disagree on parts of this strain</div>';
+    var evs = events(d);
+    if(evs.length) h += '<div class="row" style="margin-top:8px">' + evs.map(function(e){ return '<span class="chip evt">' + (e.type === "back" ? "↩ Back at " : "🆕 New at ") + esc(stores[e.sid].name) + ' · ' + esc(shortDate(e.date)) + '</span>'; }).join("") + '</div>';
+
+    h += '<div class="row" style="margin-top:10px"><button class="btn" data-compare="' + esc(id) + '">⇄ Compare with…</button>' + (MODE !== "public" && ladder(d).length ? '<button class="btn" data-pricematch="' + esc(id) + '">🏷️ Price match</button>' : '') + '</div>';
+    // ----- research first -----
+    var links = (d.researchLinks || []).filter(function(u){ return /^https:\/\//.test(u); }).slice(0, 4);
+    h += '<div class="sec"><h4>Research</h4>' + (d.researchNotes ? '<div>' + esc(d.researchNotes) + '</div>' : '<div class="muted">' + (d.botResearch === "notfound" ? "Sources didn't say much about this one yet." : "Research fills in on an upcoming bot run.") + '</div>') +
+      (links.length ? '<div class="row" style="margin-top:6px">' + links.map(function(u){ var host = u.replace(/^https:\/\/(www\.)?/, '').split('/')[0]; return '<a class="chip" href="' + esc(u) + '" target="_blank" rel="noopener">' + esc(host) + ' ↗</a>'; }).join('') + '</div>' : '') + '</div>';
+    // lean
+    h += '<div class="sec"><h4>Lean</h4>';
+    if(typeof d.indicaPct === "number"){
+      h += '<div class="bar"><div class="i" style="width:' + d.indicaPct + '%"></div><div class="s" style="width:' + (100 - d.indicaPct) + '%"></div></div><div class="barlbl"><span>' + d.indicaPct + '% Indica</span><span>' + (100 - d.indicaPct) + '% Sativa</span></div>';
+    }
+    h += (d.leaning && d.leaning !== "Unknown" ? '<div class="row" style="margin-top:6px"><span class="chip lean ' + leanClass(d.leaning) + '">' + esc(d.leaning) + '</span></div>' : '<div class="muted">Not found yet.</div>') + '</div>';
+    // family
+    var parents = (d.lineage || []).map(function(p){ var k = byName[normName(p)]; return k && k !== id ? strainChip(k, "") : '<span class="chip">' + esc(p) + '</span>'; });
+    var crosses = (crossIdx[normName(d.name)] || []).filter(function(k, i, a){ return k !== id && a.indexOf(k) === i && storeIds(strains[k]).length; }).slice(0, 12);
+    h += '<div class="sec"><h4>Family</h4><dl class="kv"><dt>Parents</dt><dd>' + (parents.length ? '<div class="row">' + parents.join('<span class="muted">×</span>') + '</div>' : '<span class="muted">Not found yet</span>') + '</dd>' +
+      (crosses.length ? '<dt>Its crosses on shelves</dt><dd><div class="row">' + crosses.map(function(k){ return strainChip(k); }).join("") + '</div></dd>' : '') +
+      '<dt>Terpenes</dt><dd>' + (d.terpenes && d.terpenes.length ? esc(d.terpenes.join(", ")) : '<span class="muted">Not found yet</span>') + '</dd></dl></div>';
+    // flavor
+    function fam(list, notes){ var a = (list || []).filter(function(f){ return FLAVORS[f]; }).map(function(f){ return '<span class="chip">' + FLAVORS[f] + '</span>'; }); var n = (notes || []).length ? '<span class="muted">' + esc(notes.join(", ")) + '</span>' : ""; return a.length || n ? '<div class="row">' + a.join("") + n + '</div>' : '<div class="muted">Not found yet</div>'; }
+    h += '<div class="sec"><h4>Aroma' + (d.botAromaFrom ? ' <span style="text-transform:none;letter-spacing:0">· per ' + esc(d.botAromaFrom) + '</span>' : '') + '</h4>' + fam(d.flavors, d.flavorNotes);
+    if(!d.botTasteSame && ((d.botTaste || []).length || (d.botTasteNotes || []).length)) h += '<h4 style="margin-top:10px">Taste' + (d.botTasteFrom ? ' <span style="text-transform:none;letter-spacing:0">· per ' + esc(d.botTasteFrom) + '</span>' : '') + '</h4>' + fam(d.botTaste, d.botTasteNotes);
+    h += '</div>';
+
+    // ----- stores below -----
+    var st = storeIds(d);
+    function priceBits(sid){ var m = menuAt(d, sid), p = [], pr = m ? num(m.price) : null, t = m ? num(m.thc) : null; if(pr !== null && pr > 0) p.push(money(pr) + (typeof m.size === "string" && m.size ? " / " + m.size : "")); if(t !== null && t > 0 && t < 100) p.push(t + "% THC"); return p.join(" · "); }
+    h += '<div class="sec"><h4>Where to find it</h4>';
+    if(st.length){
+      var sorted = st.slice().sort(function(a, b){ var pa = bestPrice(d, a), pb = bestPrice(d, b); if(pa && pb) return pa.key - pb.key; return pa ? -1 : pb ? 1 : String(stores[a].name).localeCompare(String(stores[b].name)); });
+      h += '<div class="storelist">' + sorted.map(function(sid){
+        var pb = priceBits(sid), lk = strainLinkAt(d, sid);
+        return '<div class="srow"><button class="sname" data-store-page="' + esc(sid) + '"><b>' + esc(stores[sid].name) + (isPartner(stores[sid]) ? ' ' + pbadge() : '') + '</b><span class="muted">' + (d.seen && d.seen[sid] ? 'on the menu ' + esc(shortDate(d.seen[sid])) : 'on the menu') + '</span>' + (pb ? '<span class="price">' + esc(pb) + '</span>' : '') + (function(){ var dl = dealAt(d, sid); return dl ? '<span class="chip deal ' + dl.kind + '" style="align-self:flex-start;margin-top:2px">' + esc(dl.label + " · " + dl.text) + '</span>' : ''; })() + '</button>' +
+          (lk ? '<a class="btn golink" href="' + esc(lk.url) + '" target="_blank" rel="noopener" title="' + (lk.exact ? 'Open this strain on the store\'s menu' : 'Open the store\'s flower menu') + '">' + (lk.exact ? 'View strain ↗' : 'Store menu ↗') + '</a>' : '') + '</div>';
+      }).join("") + '</div>';
+    } else h += '<div class="muted">' + (d.isParent || d.addedFrom === "parent" ? "A parent strain: no New Buffalo store has it on the menu right now." : "No New Buffalo store has it on the menu right now.") + '</div>';
+    var prev = {};
+    Object.keys(d.seen || {}).concat(Object.keys(d.gone || {})).forEach(function(sid){ if(stores[sid] && st.indexOf(sid) < 0){ var a = (d.seen || {})[sid] || "", b = (d.gone || {})[sid] || ""; prev[sid] = a > b ? a : (a || b); } });
+    var pids = Object.keys(prev).sort(function(a, b){ return String(prev[b]).localeCompare(String(prev[a])); });
+    if(pids.length) h += '<h4 style="margin-top:12px">Previously at</h4><div class="storelist">' + pids.map(function(sid){
+      return '<div class="srow past"><button class="sname" data-store-page="' + esc(sid) + '"><b>' + esc(stores[sid].name) + '</b><span class="muted">last seen ' + esc(shortDate(prev[sid])) + '</span></button></div>'; }).join("") + '</div>';
+    h += '</div>';
+
+    // similar + look it up
+    var sim = similar(id);
+    if(sim.length) h += '<div class="sec"><h4>If you like this, try</h4><div class="row">' + sim.map(function(x){ var bp = bestPrice(strains[x.id]); return strainChip(x.id, bp ? ' <span class="muted">· from ' + esc(money(bp.price)) + '</span>' : ''); }).join("") + '</div><div class="muted" style="margin-top:4px">Matched on terpenes, flavor and parents. Only strains on a menu now.</div></div>';
+    var q = encodeURIComponent(d.name + (d.grower ? " " + d.grower : ""));
+    h += '<div class="sec"><h4>Look it up</h4><div class="row">' +
+      '<a class="chip" href="https://www.leafly.com/search?q=' + encodeURIComponent(d.name) + '" target="_blank" rel="noopener">Leafly ↗</a>' +
+      '<a class="chip" href="https://www.allbud.com/marijuana-strains/search?q=' + encodeURIComponent(d.name) + '" target="_blank" rel="noopener">AllBud ↗</a>' +
+      '<a class="chip" href="https://www.google.com/search?q=' + q + '+strain" target="_blank" rel="noopener">Google ↗</a>' +
+      '</div></div>';
+    var when = d.deepAt || d.botResearchAt;
+    if(when) h += '<div class="sec muted">Researched ' + esc(niceDate(when)) + '.</div>';
+    if(adminView()){
+      var info = [
+        ["Added", (d.addedFrom ? d.addedFrom : "board") + (d.createdAt ? " · " + niceDate(d.createdAt) : "")],
+        ["Research", d.botResearch ? d.botResearch + (d.botConfidence ? " (" + d.botConfidence + ")" : "") : (d.researchClaimedAt ? "a bot is on it (" + niceDate(d.researchClaimedAt) + ")" : "waiting")],
+        ["Parent", d.isParent || d.addedFrom === "parent" ? "yes · depth " + (d.parentDepth || 1) + (d.parentOf && d.parentOf.length ? " · of " + d.parentOf.slice(0, 5).join(", ") : "") : "no"],
+        ["ID", id]
+      ];
+      if(d.aka && d.aka.length) info.push(["Also known as", d.aka.join(", ")]);
+      if(d.mergedFrom && d.mergedFrom.length) info.push(["Merged from", d.mergedFrom.join(", ")]);
+      h += '<div class="sec adminbox"><h4>Admin</h4><dl class="kv">' + info.map(function(r){ return '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>'; }).join("") + '</dl><div class="row" style="margin-top:8px"><button class="btn" data-merge-into="' + esc(id) + '">🔀 Merge a duplicate into this one</button></div></div>';
+    }
+    $("detail").innerHTML = h;
+  }
+  $("detail").addEventListener("click", function(e){
+    var t;
+    if((t = e.target.closest("[data-watch]"))){ toggleWatch(t.getAttribute("data-watch")); return; }
+    if((t = e.target.closest("[data-compare]"))){ openCompare(t.getAttribute("data-compare")); return; }
+    if((t = e.target.closest("[data-pricematch]"))){ openMatch(t.getAttribute("data-pricematch")); return; }
+    if((t = e.target.closest("[data-merge-into]"))){ if(adminView()) openMerge(t.getAttribute("data-merge-into")); return; }
+    if((t = e.target.closest("[data-open]"))){ var k = t.getAttribute("data-open"); if(strains[k]) openDetail(k); return; }
+    if((t = e.target.closest("[data-grower]"))){ openList({ type:"grower", id:t.getAttribute("data-grower"), sort:"stores", shown:60 }); return; }
+    if((t = e.target.closest("[data-store-page]"))){ openList({ type:"store", id:t.getAttribute("data-store-page"), sort:"price", shown:60 }); return; }
+  });
+  // ---------- overlays ----------
+  document.addEventListener("click", function(e){
+    if(e.target.closest("[data-close]") || e.target.classList.contains("overlay")){ var ov = e.target.closest(".overlay"); if(ov){ ov.hidden = true; if(ov.id === "ovDetail") openId = null; if(ov.id === "ovList") listCtx = null; } }
+  });
+  document.addEventListener("keydown", function(e){ if(e.key === "Escape"){ var ovs = Array.prototype.filter.call(document.querySelectorAll(".overlay"), function(o){ return !o.hidden; }); var top = ovs.indexOf($("ovDetail")) >= 0 ? $("ovDetail") : ovs[ovs.length - 1]; if(top){ top.hidden = true; if(top.id === "ovDetail") openId = null; if(top.id === "ovList") listCtx = null; } } });
+
+  // ---------- stores (admin) ----------
+  function renderStoreFilter(){
+    var sel = $("fStore"), v = sel.value;
+    sel.innerHTML = '<option value="">All stores</option><option value="__parents">🧬 Parent strains</option>' + Object.keys(stores).sort(function(a, b){ return String(stores[a].name).localeCompare(String(stores[b].name)); })
+      .map(function(id){ return '<option value="' + esc(id) + '">' + esc(stores[id].name) + '</option>'; }).join("");
+    sel.value = stores[v] || v === "__parents" ? v : "";
+  }
+  function renderBotStatus(){
+    var ids = Object.keys(stores), now = Date.now(), fresh = 0, missing = 0, reading = 0, never = 0;
+    ids.forEach(function(id){ var s = stores[id], st = storeStatus(s), chk = Date.parse(s.jcCheckedAt || "");
+      if(st === "being read now") reading++; else if(s.jcMissing) missing++; else if(isNaN(chk)) never++; else if(now - chk <= 30 * 36e5 && s.jcV >= 2) fresh++; });
+    var keys = Object.keys(strains), waiting = keys.filter(function(k){ return !strains[k].botResearch; }).length, priced = keys.filter(function(k){ return bestPrice(strains[k]); }).length, onMenu = keys.filter(function(k){ return storeIds(strains[k]).length; }).length;
+    $("botStatus").innerHTML = '<h4 style="margin:0 0 6px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-soft)">Bot status</h4><div class="stat">' +
+      '<div><b>' + fresh + '/' + ids.length + '</b><span>menus read with prices (last 30 hours)</span></div>' +
+      '<div><b>' + reading + '</b><span>being read now</span></div>' +
+      '<div><b>' + never + '</b><span>never read</span></div>' +
+      '<div><b>' + missing + '</b><span>menu not online</span></div>' +
+      '<div><b>' + priced + '/' + onMenu + '</b><span>strains on a menu with a price</span></div>' +
+      '<div><b>' + waiting + '</b><span>strains waiting for research</span></div></div>';
+  }
+  function renderStoreAdmin(){
+    renderBotStatus();
+    var ids = Object.keys(stores).sort(function(a, b){ return String(stores[a].name).localeCompare(String(stores[b].name)); });
+    $("storeList").innerHTML = ids.length ? ids.map(function(id){
+      var n = Object.keys(strains).filter(function(k){ return storeIds(strains[k]).indexOf(id) >= 0; }).length;
+      return '<div class="storerow"><div class="nm"><b>' + esc(stores[id].name) + '</b><div class="muted">' + n + ' strain' + (n === 1 ? "" : "s") + ' · ' + esc(storeStatus(stores[id])) + (stores[id].jcCheckedAt && !stores[id].jcMissing && !(stores[id].jcV >= 2) ? ' · no prices yet' : '') + (stores[id].website && /^https:\/\//.test(stores[id].website) ? ' · <a href="' + esc(stores[id].website) + '" target="_blank" rel="noopener">website ↗</a>' : '') + '</div></div><button class="btn" data-partner="' + esc(id) + '">' + (isPartner(stores[id]) ? '★ Partner' : 'Partner') + '</button> <button class="btn" data-store-del="' + esc(id) + '">Remove</button>' + (partnerOpen === id ? partnerEditor(id) : '') + '</div>';
+    }).join("") : '<div class="muted">No stores yet.</div>';
+    $("aStores").innerHTML = ids.map(function(id){ return '<label class="check"><input type="checkbox" value="' + esc(id) + '"> ' + esc(stores[id].name) + '</label>'; }).join("") || '<div class="muted">No stores yet.</div>';
+  }
+  var brand = {};
+  function mailHref(subject){ var em = String(brand.email || "").trim(); return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em) ? "mailto:" + em + "?subject=" + encodeURIComponent(subject) : ""; }
+  function renderPlans(){
+    $("plusAmt").innerHTML = esc(brand.plusPrice || "$4.99 a month");
+    $("storeAmt").innerHTML = esc(brand.storePrice || "$100 a month");
+    $("plusNote").textContent = brand.plusOpen ? "" : "Coming soon. Join the waitlist and we'll let you know when it opens.";
+    var pj = $("plusJoin"), sj = $("storeJoin"), ph = mailHref(brand.plusOpen ? "Sign me up for BuffLow Plus" : "BuffLow Plus waitlist"), sh = mailHref("BuffLow for my dispensary");
+    pj.textContent = brand.plusOpen ? "Join BuffLow Plus" : "Join the waitlist";
+    [[pj, ph], [sj, sh]].forEach(function(x){ if(x[1]){ x[0].href = x[1]; x[0].removeAttribute("aria-disabled"); x[0].style.opacity = ""; } else { x[0].removeAttribute("href"); x[0].setAttribute("aria-disabled", "true"); x[0].style.opacity = ".55"; } });
+    $("plansContact").textContent = mailHref("x") ? "" : "Sign-ups open soon.";
+  }
+  function openPlans(which){ renderPlans(); $("ovPlans").hidden = false; var el = $(which === "store" ? "planStore" : "planPlus"); if(el && el.scrollIntoView) setTimeout(function(){ el.scrollIntoView({ block:"nearest" }); }, 30); }
+  document.addEventListener("click", function(e){ var b = e.target.closest("[data-plans]"); if(b) openPlans(b.getAttribute("data-plans")); });
+  $("btnBrand").addEventListener("click", function(){ if(!adminView()) return; $("ovAdmin").hidden = true;
+    $("bEmail").value = brand.email || ""; $("bPlus").value = brand.plusPrice || ""; $("bStore").value = brand.storePrice || ""; $("bPlusOpen").checked = !!brand.plusOpen; $("ovBrand").hidden = false; });
+  $("btnBrandSave").addEventListener("click", function(){
+    var v = { email: $("bEmail").value.trim().slice(0, 120), plusPrice: $("bPlus").value.trim().slice(0, 40), storePrice: $("bStore").value.trim().slice(0, 40), plusOpen: $("bPlusOpen").checked, savedAt: new Date().toISOString() };
+    if(v.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email)){ toast("That email doesn't look right."); return; }
+    db.doc("settings/brand").set(v).then(function(){ $("ovBrand").hidden = true; toast("Plans page updated."); }).catch(function(){ toast("Couldn't save. Try again."); });
+  });
+  function applyMode(){
+    $("btnAdmin").hidden = !adminView();
+    $("viewBar").hidden = !(isAdmin && viewAsUser);
+    $("viewAsUser").checked = viewAsUser;
+    if(!adminView()) ["ovAdmin","ovStores","ovAdd","ovImport","ovMerge","ovSync","ovBrand"].forEach(function(o){ $(o).hidden = true; });
+    render();
+  }
+  function setViewAsUser(on){ viewAsUser = !!on; try{ localStorage.setItem("strainz_viewas", on ? "1" : "0"); }catch(e){} applyMode(); toast(on ? "Now viewing as a regular user." : "Back to the admin view."); }
+  $("btnAdmin").addEventListener("click", function(){ $("ovAdmin").hidden = false; });
+  $("btnMatch").addEventListener("click", function(){ openMatch(null); });
+  $("btnMerge").addEventListener("click", function(){ openMerge(null); });
+  // ---------- website sync (admin) ----------
+  var syncSecret = null, syncStat = null, syncWatching = false;
+  function renderSync(){
+    var st = syncStat, h;
+    if(!st) h = '<div class="muted">No sync has run yet.</div>';
+    else h = '<div class="stat"><div><b>' + (st.ok ? "✓" : "⚠") + '</b><span>' + esc(st.ok ? "Last sync worked" : "Last sync failed") + '</span></div><div><b>' + esc(st.at ? niceDate(st.at) : "—") + '</b><span>last run</span></div>' + (st.strains ? '<div><b>' + esc(String(st.strains)) + '</b><span>strains sent</span></div>' : '') + '</div>' + (st.error ? '<div class="verdict over">' + esc(st.error) + '</div>' : '');
+    $("syncStatus").innerHTML = '<h4>Status</h4>' + h;
+    var k = syncSecret && syncSecret.key;
+    $("syncSaved").textContent = (syncSecret && syncSecret.url ? "Sending to " + syncSecret.url + ". " : "No website address saved yet. ") + (k ? "A sync key is saved (ends in …" + String(k).slice(-4) + ")." : "No sync key yet.");
+    if(document.activeElement !== $("syncUrl")) $("syncUrl").value = syncSecret && syncSecret.url || "https://strainz.dacut.workers.dev";
+  }
+  function watchSync(){
+    if(syncWatching) return; syncWatching = true;
+    db.doc("secrets/website").onSnapshot(function(snap){ syncSecret = snap.exists ? (snap.data() || {}) : null; if(!$("ovSync").hidden) renderSync(); }, function(){});
+    db.doc("settings/syncStatus").onSnapshot(function(snap){ syncStat = snap.exists ? (snap.data() || {}) : null; if(!$("ovSync").hidden) renderSync(); }, function(){});
+  }
+  function cleanUrl(){ var u = $("syncUrl").value.trim().replace(/\/+$/, ""); return /^https:\/\/[\w.-]+(:\d+)?$/.test(u) ? u : ""; }
+  $("btnSync").addEventListener("click", function(){ if(!adminView()) return; $("ovAdmin").hidden = true; $("syncNewKey").hidden = true; watchSync(); renderSync(); $("ovSync").hidden = false; });
+  $("btnSyncSave").addEventListener("click", function(){
+    var u = cleanUrl(); if(!u){ toast("Enter the address like https://strainz.dacut.workers.dev"); return; }
+    var cur = syncSecret || {};
+    db.doc("secrets/website").set({ url: u, key: cur.key || "", savedAt: new Date().toISOString() }).then(function(){ toast("Address saved."); }).catch(function(){ toast("Couldn't save. Try again."); });
+  });
+  $("btnSyncKey").addEventListener("click", function(){
+    var u = cleanUrl(); if(!u){ toast("Enter your site address first."); return; }
+    var cur = syncSecret || {};
+    if(cur.key && !confirm("Make a new sync key? The old one stops working, so you'll need to update INGEST_KEY in Cloudflare too.")) return;
+    var bytes = new Uint8Array(32); crypto.getRandomValues(bytes);
+    var key = Array.prototype.map.call(bytes, function(b){ return ("0" + b.toString(16)).slice(-2); }).join("");
+    db.doc("secrets/website").set({ url: u, key: key, savedAt: new Date().toISOString() }).then(function(){
+      var box = $("syncNewKey"); box.hidden = false;
+      box.innerHTML = '<b>New sync key</b><div class="mono" style="word-break:break-all;margin:6px 0" id="syncKeyText"></div><div class="row"><button class="btn" id="btnCopyKey">Copy</button></div><div class="muted" style="margin-top:6px">Paste it in Cloudflare → Workers &amp; Pages → strainz → Settings → Variables and Secrets → Add → Secret, name <b>INGEST_KEY</b>. It isn\'t shown again after you close this.</div>';
+      $("syncKeyText").textContent = key;
+      $("btnCopyKey").onclick = function(){ (navigator.clipboard ? navigator.clipboard.writeText(key) : Promise.reject()).then(function(){ toast("Copied."); }).catch(function(){ toast("Select the key and copy it."); }); };
+    }).catch(function(){ toast("Couldn't save the key. Try again."); });
+  });
+
+  $("viewAsUser").addEventListener("change", function(e){ setViewAsUser(e.target.checked); });
+  $("btnBackAdmin").addEventListener("click", function(){ setViewAsUser(false); });
+  $("btnStores").addEventListener("click", function(){ $("ovAdmin").hidden = true; renderStoreAdmin(); $("ovStores").hidden = false; });
+  $("btnAddStore").addEventListener("click", function(){
+    var nm = $("newStoreName").value.trim(), url = $("newStoreUrl").value.trim(), web = $("newStoreWeb").value.trim();
+    if(!nm){ toast("Type the store's name."); return; }
+    if((url && !/^https:\/\//i.test(url)) || (web && !/^https:\/\//i.test(web))){ toast("Links should start with https://"); return; }
+    var id = slugify(nm); if(!id){ toast("Use letters or numbers in the name."); return; }
+    if(stores[id]){ toast("That store is already on the list."); return; }
+    db.doc("stores/" + id).set({ name: nm, url: "", menuUrl: url || "", website: web || "", createdAt: new Date().toISOString() }).then(function(){ $("newStoreName").value = ""; $("newStoreUrl").value = ""; $("newStoreWeb").value = ""; toast("Added " + nm); })
+      .catch(function(){ toast("Couldn't save. Try again."); });
+  });
+  var partnerOpen = null;
+  function partnerEditor(id){
+    var s = stores[id] || {};
+    return '<div class="pedit" style="flex-basis:100%"><label class="row"><input type="checkbox" id="pOn"' + (s.partner ? ' checked' : '') + '> <b>BuffLow Partner</b> (paying store: pinned in Deals, Partner badge)</label>' +
+      '<div class="field" style="margin:0"><label for="pOffer">Offer shoppers see (optional)</label><input id="pOffer" maxlength="120" placeholder="e.g. 20% off all eighths on Tuesdays" value="' + esc(s.offer || "") + '"></div>' +
+      '<div class="field" style="margin:0"><label for="pUntil">Offer ends (optional)</label><input id="pUntil" type="date" value="' + esc(s.offerUntil || "") + '"></div>' +
+      '<div class="row"><button class="btn primary" data-partner-save="' + esc(id) + '">Save</button><button class="btn" data-partner-cancel>Cancel</button></div></div>';
+  }
+  $("storeList").addEventListener("click", function(e){
+    var pb = e.target.closest("[data-partner]");
+    if(pb){ var pid = pb.getAttribute("data-partner"); partnerOpen = partnerOpen === pid ? null : pid; renderStoreAdmin(); return; }
+    if(e.target.closest("[data-partner-cancel]")){ partnerOpen = null; renderStoreAdmin(); return; }
+    var ps = e.target.closest("[data-partner-save]");
+    if(ps){
+      var sid = ps.getAttribute("data-partner-save"), on = $("pOn").checked, off = $("pOffer").value.trim().slice(0, 120), until = $("pUntil").value || "";
+      var cur = stores[sid] || {}, upd = { partner: on, offer: off, offerUntil: until };
+      if(on && !cur.partnerSince) upd.partnerSince = todayStr();
+      ps.disabled = true;
+      db.doc("stores/" + sid).update(upd).then(function(){ partnerOpen = null; toast(on ? cur.name + " is a BuffLow Partner." : "Saved."); renderStoreAdmin(); })
+        .catch(function(){ ps.disabled = false; toast("Couldn't save. Try again."); });
+      return;
+    }
+    var b = e.target.closest("[data-store-del]"); if(!b) return;
+    var id = b.getAttribute("data-store-del");
+    if(!confirm("Remove " + stores[id].name + " from the store list? Strains keep their research.")) return;
+    db.doc("stores/" + id).delete().then(function(){ toast("Removed."); }).catch(function(){ toast("Couldn't remove. Try again."); });
+  });
+
+  // ---------- add strain (admin) ----------
+  $("btnAdd").addEventListener("click", function(){ $("ovAdmin").hidden = true; renderStoreAdmin(); ["aName","aGrower"].forEach(function(i){ $(i).value = ""; }); $("ovAdd").hidden = false; setTimeout(function(){ $("aName").focus(); }, 50); });
+  $("btnAddSave").addEventListener("click", function(){
+    var nm = $("aName").value.trim(); if(!nm){ toast("Type the strain's name."); return; }
+    var id = slugify(nm); if(!id){ toast("Use letters or numbers in the name."); return; }
+    if(strains[id]){ toast("That strain is already on the board."); openDetail(id); $("ovAdd").hidden = true; return; }
+    var st = [];
+    var doc = { name: nm, slug: id, grower: $("aGrower").value.trim(), productType: $("aType").value, stores: st, createdAt: new Date().toISOString(), flavors: [], terpenes: [], lineage: [] };
+    db.doc("strains/" + id).set(doc).then(function(){ $("ovAdd").hidden = true; toast("Added " + nm + ". Research fills in on the next bot run."); })
+      .catch(function(){ toast("Couldn't save. Try again."); });
+  });
+
+
+
+  // ---------- .mht / .mhtml saved pages ----------
+  function mhtDecodeQP(s, charset){
+    s = s.replace(/=\r?\n/g, "");
+    var bytes = [];
+    for(var i = 0; i < s.length; i++){
+      var c = s.charCodeAt(i);
+      if(s[i] === "=" && /^[0-9A-Fa-f]{2}$/.test(s.substr(i + 1, 2))){ bytes.push(parseInt(s.substr(i + 1, 2), 16)); i += 2; }
+      else if(c < 128) bytes.push(c);
+      else { var e = new TextEncoder().encode(s[i]); for(var j = 0; j < e.length; j++) bytes.push(e[j]); }
+    }
+    try{ return new TextDecoder(charset || "utf-8").decode(new Uint8Array(bytes)); }catch(e){ return new TextDecoder("utf-8").decode(new Uint8Array(bytes)); }
+  }
+  function mhtDecodeB64(s, charset){
+    try{ var bin = atob(s.replace(/\s+/g, "")), u = new Uint8Array(bin.length); for(var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new TextDecoder(charset || "utf-8").decode(u); }catch(e){ return ""; }
+  }
+  function htmlToText(html){
+    html = html.replace(/<(script|style|noscript|svg|template)\b[\s\S]*?<\/\1>/gi, " ")
+      .replace(/<br\s*\/?>/gi, "\n").replace(/<\/(div|p|li|h[1-6]|tr|td|section|article|a|button|span|label)>/gi, "$&\n");
+    var doc = new DOMParser().parseFromString(html, "text/html");
+    var txt = (doc.body ? doc.body.textContent : "") || "";
+    return txt.replace(/[ \t\u00a0]+/g, " ").replace(/\s*\n\s*/g, "\n").replace(/\n{2,}/g, "\n").trim();
+  }
+  function mhtToText(raw){
+    var m = raw.match(/boundary="?([^";\r\n]+)"?/i), parts = m ? raw.split("--" + m[1]) : [raw], out = [];
+    parts.forEach(function(p){
+      var sep = p.search(/\r?\n\r?\n/); if(sep < 0) return;
+      var head = p.slice(0, sep), body = p.slice(sep).replace(/^\r?\n\r?\n/, "");
+      if(!/content-type:\s*text\/html/i.test(head)) return;
+      var cs = (head.match(/charset="?([^";\s]+)"?/i) || [])[1], enc = ((head.match(/content-transfer-encoding:\s*([^\s;]+)/i) || [])[1] || "").toLowerCase();
+      var html = enc === "quoted-printable" ? mhtDecodeQP(body, cs) : enc === "base64" ? mhtDecodeB64(body, cs) : body;
+      var t = htmlToText(html); if(t) out.push(t);
+    });
+    if(!out.length && /<html/i.test(raw)) out.push(htmlToText(raw));
+    return out.join("\n");
+  }
+  function readMhtFiles(){
+    var files = Array.prototype.slice.call($("impMht").files || []);
+    return Promise.all(files.map(function(f){ return f.text().then(mhtToText).catch(function(){ return ""; }); }))
+      .then(function(texts){ return texts.filter(Boolean).join("\n\n----- next page -----\n\n"); });
+  }
+  $("impMht").addEventListener("change", function(){ var n = (this.files || []).length; $("impMhtCap").textContent = n ? n + " saved page" + (n === 1 ? "" : "s") + " added" : ""; });
+  // ---------- import a store menu (admin) ----------
+  var sampleFn = null, impRows = [];
+  function normName(s){ return String(s || "").toLowerCase().replace(/\b(the|strain)\b/g, "").replace(/z\b/g, "s").replace(/[^a-z0-9]+/g, ""); }
+  function findStrain(name, brand){
+    var cands = [slugify(name), slugify(brand + " " + name), slugify(String(brand).split(/\s+/)[0] + " " + name)];
+    for(var i = 0; i < cands.length; i++) if(strains[cands[i]]) return cands[i];
+    var n = normName(name), hit = null;
+    Object.keys(strains).some(function(k){ var d = strains[k]; var a = normName(d.name), g = normName(d.grower);
+      if(a === n || (g && a === normName(brand) + n) || a.replace(g, "") === n){ hit = k; return true; } return false; });
+    return hit;
+  }
+  function chunks(s, n){ var out = []; for(var i = 0; i < s.length; i += n) out.push(s.slice(i, i + n)); return out; }
+  function openImport(){
+    var sel = $("impStore"), ids = Object.keys(stores).sort(function(a, b){ return String(stores[a].name).localeCompare(String(stores[b].name)); });
+    sel.innerHTML = ids.map(function(id){ return '<option value="' + esc(id) + '">' + esc(stores[id].name) + '</option>'; }).join("");
+    $("impResults").innerHTML = ""; $("impStatus").textContent = ""; $("impShots").value = ""; $("impShotsCap").textContent = ""; $("impMht").value = ""; $("impMhtCap").textContent = ""; $("ovImport").hidden = false;
+    if(sampleFn && sampleFn.limits) sampleFn.limits().then(function(l){ $("impShotsWrap").hidden = !(l && l.images); }).catch(function(){});
+  }
+  $("btnImport").addEventListener("click", function(){ $("ovAdmin").hidden = true; openImport(); });
+  $("impShots").addEventListener("change", function(){ var n = (this.files || []).length; $("impShotsCap").textContent = n ? n + " screenshot" + (n === 1 ? "" : "s") + " added" + (n > 40 ? " (the first 40 are read)" : "") : ""; });
+  $("btnImpRead").addEventListener("click", function(){
+    if(($("impMht").files || []).length){ $("impStatus").textContent = "Opening saved pages…"; readMhtFiles().then(function(mt){ impRead(mt); }); }
+    else impRead("");
+  });
+  function impRead(mhtText){
+    var txt = ($("impText").value.trim() + (mhtText ? "\n" + mhtText : "")).trim(), sid = $("impStore").value;
+    if(!sid){ toast("Add the store first (🏪 Stores)."); return; }
+    var shots = Array.prototype.slice.call($("impShots").files || []).filter(function(f){ return /^image\//.test(f.type); }).slice(0, 40);
+    if(txt.length < 40 && !shots.length){ $("impStatus").textContent = ""; toast(mhtText === "" && ($("impMht").files || []).length ? "Couldn't read those saved pages." : "Add screenshots, saved pages or menu text first."); return; }
+    if(!sampleFn){ toast("Reading menus isn't available here."); return; }
+    var btn = $("btnImpRead"); btn.disabled = true; $("impResults").innerHTML = "";
+    var parts = txt.length >= 40 ? chunks(txt.slice(0, 400000), 24000) : [], found = [], done = 0;
+    for(var si = 0; si < shots.length; si += 4) parts.push(shots.slice(si, si + 4));
+    $("impStatus").textContent = "Reading the menu…";
+    var prompt = function(p){ return "This is text copied from a cannabis dispensary's online menu page. List every cannabis FLOWER product in it (including pre-packed flower, deli/bulk flower, smalls, shake, moon rocks, snowcaps and other infused flower). Skip pre-rolls, vapes, carts, concentrates, edibles, drinks, topicals, gear, and navigation/filter/ad text.\n" +
+      "For each product give the strain name only (no size, weight, price, THC % or words like 'Flower', '3.5g', 'Deli', 'Pre-pack'), the brand/grower if shown, and a type: \"flower\", \"moonrock\" or \"snowcap\".\n" +
+      "Return JSON only: {\"items\":[{\"name\":\"...\",\"brand\":\"...\",\"type\":\"flower\"}]}. Merge duplicates (same name and brand). If there are none, return {\"items\":[]}.\n\nMENU TEXT:\n" + p; };
+    parts.reduce(function(pr, p){ return pr.then(function(){
+      var isImg = Array.isArray(p);
+      var call = isImg ? sampleFn.json(prompt("(The menu is in the attached screenshots of a dispensary menu. Read the product cards in them.)"), { modelTier: "default", images: p }) : sampleFn.json(prompt(p), { modelTier: "quick" });
+      return call.then(function(r){
+        (r && Array.isArray(r.items) ? r.items : []).forEach(function(it){ if(it && it.name && String(it.name).trim()) found.push({ name: String(it.name).trim().slice(0, 80), brand: String(it.brand || "").trim().slice(0, 60), type: TYPES[it.type] ? it.type : "flower" }); });
+        done++; $("impStatus").textContent = "Reading the menu… " + done + " of " + parts.length;
+      });
+    }); }, Promise.resolve()).then(function(){
+      var seen = {}; impRows = [];
+      found.forEach(function(f){ var k = slugify(f.brand + " " + f.name); if(seen[k]) return; seen[k] = 1; f.match = findStrain(f.name, f.brand); f.on = true; impRows.push(f); });
+      $("impStatus").textContent = impRows.length ? impRows.length + " strains found" : "No flower found in that text.";
+      renderImport();
+    }).catch(function(e){ $("impStatus").textContent = e && e.code === "not_granted" ? "Reading menus needs your OK to ask Claude." : "Couldn't read it. Try again, or paste a smaller part of the page."; })
+      .then(function(){ btn.disabled = false; });
+  }
+  function renderImport(){
+    if(!impRows.length){ $("impResults").innerHTML = ""; return; }
+    var sid = $("impStore").value, matched = impRows.filter(function(r){ return r.match; }).length;
+    var already = Object.keys(strains).filter(function(k){ return storeIds(strains[k]).indexOf(sid) >= 0; });
+    $("impResults").innerHTML = '<div class="sec"><div class="muted">' + matched + ' already on the board · ' + (impRows.length - matched) + ' new. Untick any that look wrong.</div>' +
+      impRows.map(function(r, i){ return '<label class="check"><input type="checkbox" data-imp="' + i + '"' + (r.on ? " checked" : "") + '> <span><b>' + esc(r.name) + '</b> <span class="muted">' + esc(r.brand) + (r.type !== "flower" ? " · " + TYPES[r.type] : "") + ' · ' + (r.match ? "on the board" + (strains[r.match].name !== r.name ? " as " + esc(strains[r.match].name) : "") : "new") + '</span></span></label>'; }).join("") +
+      (already.length ? '<label class="check" style="margin-top:8px"><input type="checkbox" id="impReplace"> <span>This is the store\'s whole flower menu: take ' + esc(stores[sid].name) + ' off the ' + already.length + ' strain' + (already.length === 1 ? '' : 's') + ' marked there now that aren\'t on it</span></label>' : '') +
+      '<button class="btn primary" id="btnImpSave" style="margin-top:10px">Save to ' + esc(stores[sid].name) + '</button></div>';
+  }
+  $("impResults").addEventListener("change", function(e){ var i = e.target.getAttribute && e.target.getAttribute("data-imp"); if(i != null) impRows[+i].on = e.target.checked; });
+  $("impResults").addEventListener("click", function(e){
+    if(!e.target.closest("#btnImpSave")) return;
+    var sid = $("impStore").value, rows = impRows.filter(function(r){ return r.on; }), replace = $("impReplace") && $("impReplace").checked;
+    var keep = {}, writes = [], now = new Date().toISOString();
+    rows.forEach(function(r){
+      if(r.match){ keep[r.match] = 1; var d = strains[r.match], st = storeIds(d); if(st.indexOf(sid) < 0) writes.push([r.match, Object.assign({}, d, { stores: st.concat([sid]) })]); }
+      else { var id = slugify(r.name); if(strains[id] || keep[id]) id = slugify(r.brand + " " + r.name); if(keep[id]) return; keep[id] = 1;
+        writes.push([id, { name: r.name, slug: id, grower: r.brand, productType: r.type, stores: [sid], createdAt: now, addedFrom: "menu", flavors: [], terpenes: [], lineage: [] }]); }
+    });
+    if(replace) Object.keys(strains).forEach(function(k){ var st = storeIds(strains[k]); if(st.indexOf(sid) >= 0 && !keep[k]) writes.push([k, Object.assign({}, strains[k], { stores: st.filter(function(x){ return x !== sid; }) })]); });
+    if(!writes.length){ toast("Nothing to change."); return; }
+    var btn = e.target; btn.disabled = true; var n = 0;
+    writes.reduce(function(pr, w){ return pr.then(function(){ return db.doc("strains/" + w[0]).set(w[1]).then(function(){ n++; btn.textContent = "Saving… " + n + " of " + writes.length; }); }); }, Promise.resolve())
+      .then(function(){ $("ovImport").hidden = true; $("impText").value = ""; $("impShots").value = ""; $("impMht").value = ""; impRows = []; toast("Saved " + n + " change" + (n === 1 ? "" : "s") + " for " + stores[sid].name + "."); })
+      .catch(function(){ btn.disabled = false; btn.textContent = "Try again"; toast("Some changes didn't save (" + n + " did). Try again."); });
+  });
+  // ---------- data ----------
+  // ---------- website modes (public site / store site) ----------
+  function renderStoreBar(){
+    if(MODE !== "store") return;
+    var b = $("storeBar"), me = storeMe; b.hidden = false;
+    if(!me){ b.textContent = "Checking your store login…"; return; }
+    if(me.error){ b.textContent = "Couldn't check your store login. Reload the page to try again."; return; }
+    var names = (me.stores || []).map(function(sid){ return stores[sid] ? stores[sid].name : sid; });
+    var who = me.admin ? "Admin · all stores" : names.length ? names.join(", ") : "";
+    b.innerHTML = who ? '<span>🏪 Store tools · <b>' + esc(who) + '</b></span><button class="btn primary" id="btnStoreTools">🏷️ Price match &amp; report</button>'
+      : '<span>Signed in as ' + esc(me.email || "you") + ', but that email isn\'t linked to a store yet. Ask BuffLow to add it.</span>';
+    var bt = $("btnStoreTools"); if(bt) bt.onclick = function(){ openMatch(null); };
+  }
+  if(MODE === "public"){
+    $("btnMatch").hidden = true;
+    var su = window.STRAINZ_STORE_URL;
+    if(typeof su === "string" && /^https:\/\//.test(su)) $("storeLink").innerHTML = ' · <a href="' + esc(su) + '">Dispensary? Store login →</a>';
+  }
+  if(MODE === "store"){
+    renderStoreBar();
+    fetch("/api/store/me", { credentials:"include" }).then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); }).then(function(me){
+      storeMe = me || {};
+      if(!me.admin){ storeAllowed = Array.isArray(me.stores) ? me.stores : []; myStore = storeAllowed[0] || ""; }
+      renderStoreBar(); if(!$("ovMatch").hidden) renderMatch();
+    }).catch(function(){ storeMe = { error:true }; storeAllowed = []; myStore = ""; renderStoreBar(); });
+  }
+  function start(){
+    if(!window.claude || !window.claude.use){ $("list").innerHTML = '<div class="empty">Open this page in Claude to see the strain board.</div>'; $("count").textContent = ""; return; }
+    Promise.all([window.claude.use("db"), window.claude.use("user")]).then(function(r){
+      db = r[0]; user = r[1];
+      window.claude.use("sample").then(function(s){ sampleFn = s; $("btnImport").hidden = !s; });
+      if(!db){ $("list").innerHTML = '<div class="empty">The strain board couldn\'t load here.</div>'; $("count").textContent = ""; return; }
+      isAdmin = !!(user && user.isOwner && user.isOwner());
+      applyMode();
+      if(isAdmin) db.doc("settings/mergeIgnore").onSnapshot(function(snap){ var x = snap.exists ? (snap.data() || {}).keys : null; mergeIgnore = x && typeof x === "object" ? Object.assign({}, x) : {}; if(!$("ovMerge").hidden) renderMerge(); }, function(){});
+      loadWatch();
+      db.doc("settings/brand").onSnapshot(function(snap){ brand = snap.exists ? (snap.data() || {}) : {}; if(!$("ovPlans").hidden) renderPlans(); }, function(){});
+      db.collection("stores").limit(500).onSnapshot(function(snap){
+        var m = {}; snap.docs.forEach(function(d){ m[d.id] = d.data() || {}; }); stores = m;
+        renderStoreFilter(); if(!$("ovStores").hidden || !$("ovAdd").hidden) renderStoreAdmin(); render();
+      }, function(){});
+      var packs = {}, own = {};
+      function merge(){ var m = {}; Object.keys(packs).forEach(function(p){ var it = packs[p] || {}; Object.keys(it).forEach(function(k){ m[k] = it[k]; }); });
+        Object.keys(own).forEach(function(k){ m[k] = Object.assign({}, m[k] || {}, own[k]); }); Object.keys(m).forEach(function(k){ if(!m[k] || !m[k].name || m[k].removed) delete m[k]; }); strains = m; buildIndex(); render(); }
+      db.collection("strainPacks").limit(50).onSnapshot(function(snap){ var m = {}; snap.docs.forEach(function(d){ m[d.id] = (d.data() || {}).items || {}; }); packs = m; merge(); },
+        function(){ $("list").innerHTML = '<div class="empty">Couldn\'t load strains. Reload to try again.</div>'; });
+      // overrides, read in slug ranges (a query returns at most 1000 docs)
+      var CUTS = ["", "b", "c", "d", "f", "h", "k", "m", "o", "q", "s", "u", "\uffff"], parts = {};
+      for(var ci = 0; ci < CUTS.length - 1; ci++) (function(lo, hi){
+        var q = db.collection("strains");
+        if(lo) q = q.where("slug", ">=", lo);
+        q = q.where("slug", "<", hi).limit(1000);
+        q.onSnapshot(function(snap){ var m = {}; snap.docs.forEach(function(d){ m[d.id] = d.data() || {}; }); parts[lo] = m;
+          var all = {}; Object.keys(parts).forEach(function(p){ Object.assign(all, parts[p]); }); own = all; merge(); }, function(){});
+      })(CUTS[ci], CUTS[ci + 1]);
+    });
+  }
+  start();
+})();
+</script>
+</body>
+</html>
